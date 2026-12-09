@@ -8,23 +8,24 @@ package org.thoughtcrime.securesms.main
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
-import org.signal.core.ui.compose.AllDevicePreviews
+import org.signal.core.ui.NavigationType
+import org.signal.core.ui.compose.BreakpointPreviews
 import org.signal.core.ui.compose.Previews
 import org.signal.core.ui.compose.Snackbars
+import org.signal.core.ui.compose.navigationBarsCompat
 import org.signal.core.ui.compose.showSnackbar
-import org.signal.core.ui.isSplitPane
 import org.signal.core.ui.rememberIsSplitPane
 import org.thoughtcrime.securesms.components.snackbars.SnackbarHostKey
 import org.thoughtcrime.securesms.components.snackbars.rememberSnackbarState
@@ -39,14 +40,14 @@ interface MainBottomChromeCallback : MainFloatingActionButtonsCallback {
   object Empty : MainBottomChromeCallback {
     override fun onNewChatClick() = Unit
     override fun onNewCallClick() = Unit
-    override fun onCameraClick(destination: MainNavigationListLocation) = Unit
+    override fun onCameraClick(destination: MainListRoute) = Unit
     override fun onMegaphoneVisible(megaphone: Megaphone) = Unit
     override fun onSnackbarDismissed() = Unit
   }
 }
 
 data class MainBottomChromeState(
-  val destination: MainNavigationListLocation = MainNavigationListLocation.CHATS,
+  val destination: MainListRoute = MainListRoute.Chats,
   val megaphoneState: MainMegaphoneState = MainMegaphoneState(),
   val mainToolbarMode: MainToolbarMode = MainToolbarMode.FULL
 )
@@ -64,11 +65,13 @@ fun MainBottomChrome(
   modifier: Modifier = Modifier
 ) {
   val isSplitPane = LocalResources.current.rememberIsSplitPane()
+  val navigationType = NavigationType.rememberNavigationType()
 
   Column(
     modifier = modifier
       .fillMaxWidth()
       .animateContentSize()
+      .then(if (navigationType == NavigationType.RAIL) Modifier.windowInsetsPadding(WindowInsets.navigationBarsCompat) else Modifier)
   ) {
     // LIGHT-STYLE PASS: camera/compose FABs used to float here above the bar on
     // phones (navigationType == BAR); they now live directly in MainNavigationBar's
@@ -87,8 +90,8 @@ fun MainBottomChrome(
       return@Column
     }
 
-    val snackBarModifier = if (state.mainToolbarMode == MainToolbarMode.BASIC) {
-      Modifier.navigationBarsPadding()
+    val snackBarModifier = if (state.mainToolbarMode == MainToolbarMode.BASIC && navigationType != NavigationType.RAIL) {
+      Modifier.windowInsetsPadding(WindowInsets.navigationBarsCompat)
     } else {
       Modifier
     }
@@ -134,7 +137,7 @@ fun MainSnackbar(
   }
 }
 
-@AllDevicePreviews
+@BreakpointPreviews
 @Composable
 fun MainBottomChromePreview() {
   Previews.Preview {

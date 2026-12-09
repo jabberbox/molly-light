@@ -65,6 +65,8 @@ class ConversationDataSource(
     check(threadId > 0)
   }
 
+  val sharedContactMessages = SharedContactMessages()
+
   private val threadRecipient: Recipient by lazy {
     SignalDatabase.threads.getRecipientForThreadId(threadId)!!
   }
@@ -119,6 +121,7 @@ class ConversationDataSource(
     stopwatch.split("messages")
 
     val extraData = MessageDataFetcher.fetch(records, threadRecipient)
+    sharedContactMessages.add(extraData.sharedContacts.keys)
     stopwatch.split("extra-data")
 
     records = MessageDataFetcher.updateModelsWithData(records, extraData).toMutableList()
@@ -137,7 +140,8 @@ class ConversationDataSource(
         extraData.mentionsById[record.id],
         extraData.hasBeenQuoted.contains(record.id),
         threadRecipient,
-        extraData.memberLabels
+        extraData.memberLabels,
+        extraData.sharedContacts[record.id]
       ).toMappingModel()
     }
 
@@ -188,6 +192,7 @@ class ConversationDataSource(
         return null
       } else {
         extraData = MessageDataFetcher.fetch(record, threadRecipient)
+        sharedContactMessages.add(extraData.sharedContacts.keys)
         stopwatch.split("extra-data")
 
         record = MessageDataFetcher.updateModelWithData(record, extraData)
@@ -200,7 +205,8 @@ class ConversationDataSource(
           extraData.mentionsById[record.id],
           extraData.hasBeenQuoted.contains(record.id),
           threadRecipient,
-          extraData.memberLabels
+          extraData.memberLabels,
+          extraData.sharedContacts[record.id]
         ).toMappingModel()
       }
     } finally {

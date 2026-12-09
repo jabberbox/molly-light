@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="AppProtectionPreferenceFragment_instant">তাত্ক্ষনিক</string>
-    <string name="BlockUnblockDialog_block_and_delete">অবরুদ্ধ করুন এবং মুছুন</string>
     <string name="prompt_passphrase_activity__molly_is_locked">Molly লক্ করা আছে</string>
+    <string name="please_wait">অনুগ্রহপূর্বক অপেক্ষা করুন…</string>
+    <string name="UsernameShareBottomSheet__copy_or_share_a_username_link">ব্যবহারকারীর নামের একটি লিংক কপি করুন অথবা শেয়ার করুন</string>
 </resources>

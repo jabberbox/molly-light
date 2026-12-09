@@ -15,6 +15,7 @@ buildscript {
         includeGroupByRegex("(com\\.(android|google)|androidx?)(\\..*)?")
       }
     }
+    maven("https://maven-central.storage.googleapis.com/maven2")
     mavenCentral()
   }
 
@@ -22,7 +23,7 @@ buildscript {
     classpath(libs.gradle)
     classpath(libs.androidx.navigation.safe.args.gradle.plugin)
     classpath(libs.protobuf.gradle.plugin)
-    classpath("com.squareup.wire:wire-gradle-plugin:6.4.0") {
+    classpath("com.squareup.wire:wire-gradle-plugin:6.4.5") {
       exclude(group = "com.squareup.wire", module = "wire-swift-generator")
       exclude(group = "com.squareup.wire", module = "wire-grpc-client")
       exclude(group = "com.squareup.wire", module = "wire-grpc-jvm")
@@ -55,6 +56,7 @@ fun limiter(name: String, max: Int) =
 // MOLLY: Limit concurrency of high-RAM tasks to avoid OOMs (especially in CI)
 val kLimiter = limiter("CC-kotlin", max = 3)
 val lintLimiter = limiter("CC-lint", max = 1)
+val testLimiter = limiter("CC-test", max = 1)
 val r8Limiter = limiter("CC-r8", max = 1)
 
 gradle.projectsEvaluated {
@@ -69,6 +71,10 @@ gradle.projectsEvaluated {
     tasks.named { it.startsWith("lint") && it.contains("Analyze") }.configureEach {
       usesService(lintLimiter)
       mustRunAfter(kotlinCompiles)
+    }
+
+    tasks.named { it.startsWith("test") && it.endsWith("UnitTest") }.configureEach {
+      usesService(testLimiter)
     }
 
     tasks.named { it.startsWith("minify") }.configureEach {

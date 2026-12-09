@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="prompt_passphrase_activity__molly_is_locked">Molly 已鎖定</string>
+    <string name="please_wait">請稍候…</string>
+    <string name="UsernameShareBottomSheet__copy_or_share_a_username_link">複製或分享用戶名稱連結</string>
 </resources>

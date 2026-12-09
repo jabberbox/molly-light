@@ -16,11 +16,12 @@ import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import org.signal.core.ui.util.ThemeUtil
+import org.signal.core.models.recipients.RecipientId
+import org.signal.core.util.toLocalDate
 import org.thoughtcrime.securesms.R
 import org.thoughtcrime.securesms.conversation.v2.data.ConversationMessageElement
 import org.thoughtcrime.securesms.database.MessageTypes
 import org.thoughtcrime.securesms.database.model.MmsMessageRecord
-import org.thoughtcrime.securesms.recipients.RecipientId
 import org.thoughtcrime.securesms.util.DateUtils
 import org.thoughtcrime.securesms.util.LightFont
 import org.thoughtcrime.securesms.util.adapter.mapping.MappingModel
@@ -331,7 +332,7 @@ class ConversationItemDecorations(hasWallpaper: Boolean = false, private val sch
         unreadDivider.setBackgroundColor(ContextCompat.getColor(itemView.context, R.color.transparent_black_80))
       } else {
         unreadText.background = null
-        unreadDivider.setBackgroundColor(ContextCompat.getColor(itemView.context, R.color.core_grey_45))
+        unreadDivider.setBackgroundColor(ContextCompat.getColor(itemView.context, CoreUiR.color.core_grey_45))
       }
     }
   }

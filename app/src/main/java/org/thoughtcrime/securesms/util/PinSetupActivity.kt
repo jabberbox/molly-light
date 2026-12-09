@@ -140,8 +140,8 @@ class PinSetupActivity : AppCompatActivity() {
             isDisableMode -> {
                 if (PinLockStorage.verifyPin(this, pin)) {
                     PinLockStorage.clearPin(this)
-                    TextSecurePreferences.setPinLockEnabled(this, false)
-                    if (!TextSecurePreferences.isBiometricScreenLockEnabled(this)) {
+                    LightPrefs.setPinLockEnabled(this, false)
+                    if (!org.thoughtcrime.securesms.keyvalue.PlainTextKeyValueStore.biometricScreenLockEnabled) {
                         ScreenLockController.enableAutoLock(false)
                         ScreenLockController.lockImmediately = false
                     }
@@ -158,7 +158,7 @@ class PinSetupActivity : AppCompatActivity() {
             }
             pin == firstPin -> {
                 PinLockStorage.setPin(this, pin)
-                TextSecurePreferences.setPinLockEnabled(this, true)
+                LightPrefs.setPinLockEnabled(this, true)
                 ScreenLockController.enableAutoLockSilently(true)
                 ScreenLockController.lockImmediately = true
                 finish()

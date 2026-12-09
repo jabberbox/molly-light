@@ -6,9 +6,11 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.widget.Toast;
 
+import androidx.activity.EdgeToEdge;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
@@ -19,11 +21,14 @@ import org.signal.core.util.ConfigurationUtil;
 import org.signal.core.util.ServiceUtil;
 import org.signal.core.util.logging.Log;
 import org.thoughtcrime.securesms.biometric.BiometricDialogFragment;
+import org.thoughtcrime.securesms.keyvalue.PlainTextKeyValueStore;
 import org.thoughtcrime.securesms.service.KeyCachingService;
 import org.thoughtcrime.securesms.util.AppStartup;
-import org.thoughtcrime.securesms.util.TextSecurePreferences;
+import org.thoughtcrime.securesms.lightsetup.LightVolume;
+import org.thoughtcrime.securesms.util.LightWheel;
+import org.thoughtcrime.securesms.util.LightPrefs;
 import org.thoughtcrime.securesms.util.WindowUtil;
-import org.thoughtcrime.securesms.util.dynamiclanguage.DynamicLanguageContextWrapper;
+import org.signal.locale.AppLocale;
 
 import java.util.List;
 import java.util.Objects;
@@ -44,6 +49,7 @@ public abstract class BaseActivity extends AppCompatActivity {
   protected void onCreate(Bundle savedInstanceState) {
     AppStartup.getInstance().onCriticalRenderEventStart();
     logEvent("onCreate()");
+    EdgeToEdge.enable(this);
     super.onCreate(savedInstanceState);
     blockRecentAppsScreenshot(ScreenLockController.getAutoLock());
     AppStartup.getInstance().onCriticalRenderEventEnd();
@@ -78,7 +84,7 @@ public abstract class BaseActivity extends AppCompatActivity {
   public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
     boolean isTopOfTask = isTopResumedActivity && !isFinishing();
     if (isTopOfTask && lockScreenState && useScreenLock()) {
-      if (TextSecurePreferences.isPinLockEnabled(this) && !pinLockLaunched) {
+      if (LightPrefs.isPinLockEnabled(this) && !pinLockLaunched) {
         pinLockLaunched = true;
         org.thoughtcrime.securesms.biometric.PinLockDialogFragment.show(
             getSupportFragmentManager(),
@@ -92,7 +98,7 @@ public abstract class BaseActivity extends AppCompatActivity {
                 onAuthenticationCancel();
               }
             });
-      } else if (!TextSecurePreferences.isPinLockEnabled(this)) {
+      } else if (!LightPrefs.isPinLockEnabled(this)) {
         showBiometricPromptForAuthentication(!hasShowWhenLockedWindow());
       }
     }
@@ -204,12 +210,12 @@ public abstract class BaseActivity extends AppCompatActivity {
             Toast.makeText(BaseActivity.this, errString, Toast.LENGTH_LONG).show();
             // If passphrase is available, PassphrasePromptActivity will disable the screen lock
             // after authenticating the user with the passphrase. Otherwise it cannot be helped.
-            if (TextSecurePreferences.isPassphraseLockEnabled(BaseActivity.this)) {
+            if (PlainTextKeyValueStore.getPassphraseLockEnabled()) {
               Intent lockIntent = new Intent(BaseActivity.this, KeyCachingService.class);
               lockIntent.setAction(KeyCachingService.CLEAR_KEY_ACTION);
               startService(lockIntent);
             } else {
-              TextSecurePreferences.setBiometricScreenLockEnabled(BaseActivity.this, false);
+              PlainTextKeyValueStore.setBiometricScreenLockEnabled(false);
               ScreenLockController.enableAutoLock(false);
               onSuccess();
               recreate();
@@ -245,6 +251,7 @@ public abstract class BaseActivity extends AppCompatActivity {
     super.onDestroy();
   }
 
+  @SuppressWarnings("deprecation")
   private boolean hasShowWhenLockedWindow() {
     return (getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED) != 0;
   }
@@ -268,6 +275,26 @@ public abstract class BaseActivity extends AppCompatActivity {
     return null;
   }
 
+  // Light Phone III scroll wheel: one notch scrolls the list or scroll view in front. See LightWheel.
+  // Stock LightOS ignores the volume keys for third-party apps, so Molly Light hands them to LightOS. See LightVolume.
+  protected boolean usesLightVolumeKeys() {
+    return true;
+  }
+
+  @Override
+  public boolean dispatchKeyEvent(KeyEvent event) {
+    if (usesLightVolumeKeys() && LightVolume.handle(this, event)) {
+      return true;
+    }
+    LightWheel.Turn turn = LightWheel.classify(event);
+    if (turn == LightWheel.Turn.UP || turn == LightWheel.Turn.DOWN) {
+      if (event.getAction() == KeyEvent.ACTION_DOWN) {
+        LightWheel.scroll(getWindow().getDecorView(), turn, getResources().getDisplayMetrics().density);
+      }
+      return true;
+    }
+    return super.dispatchKeyEvent(event);
+  }
   @Override
   protected void attachBaseContext(@NonNull Context newBase) {
     super.attachBaseContext(newBase);
@@ -284,7 +311,7 @@ public abstract class BaseActivity extends AppCompatActivity {
 
   @Override
   public void applyOverrideConfiguration(@NonNull Configuration overrideConfiguration) {
-    DynamicLanguageContextWrapper.prepareOverrideConfiguration(this, overrideConfiguration);
+    AppLocale.prepareOverrideConfiguration(overrideConfiguration);
     super.applyOverrideConfiguration(overrideConfiguration);
   }
 

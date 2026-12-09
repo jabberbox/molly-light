@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.sp
 import org.signal.core.ui.CoreUiDependencies
@@ -50,38 +51,51 @@ private fun akkuratOrDefault(): FontFamily {
 
 private val lightPhoneFontFamily = akkuratOrDefault()
 
+/**
+ * Headings and labels hyphenate a word too long for its line, rather than breaking it at an arbitrary letter. This also
+ * lets lines break at a hyphen already in the text, which they otherwise don't. Body text is left alone.
+ */
 private val typography = Typography().run {
   copy(
+    displayLarge = displayLarge.copy(hyphens = Hyphens.Auto),
+    displayMedium = displayMedium.copy(hyphens = Hyphens.Auto),
+    displaySmall = displaySmall.copy(hyphens = Hyphens.Auto),
     headlineLarge = headlineLarge.copy(
       fontFamily = lightPhoneFontFamily,
       fontSize = 32.sp,
       lineHeight = 40.sp,
-      letterSpacing = 0.sp
+      letterSpacing = 0.sp,
+      hyphens = Hyphens.Auto
     ),
     headlineMedium = headlineMedium.copy(
       fontFamily = lightPhoneFontFamily,
       fontSize = 28.sp,
       lineHeight = 36.sp,
-      letterSpacing = 0.sp
+      letterSpacing = 0.sp,
+      hyphens = Hyphens.Auto
     ),
+    headlineSmall = headlineSmall.copy(hyphens = Hyphens.Auto),
     titleLarge = titleLarge.copy(
       fontFamily = lightPhoneFontFamily,
       fontSize = 22.sp,
       lineHeight = 28.sp,
-      letterSpacing = 0.sp
+      letterSpacing = 0.sp,
+      hyphens = Hyphens.Auto
     ),
     titleMedium = titleMedium.copy(
       fontSize = 18.sp,
       lineHeight = 24.sp,
       letterSpacing = 0.0125.sp,
       fontFamily = lightPhoneFontFamily,
-      fontStyle = FontStyle.Normal
+      fontStyle = FontStyle.Normal,
+      hyphens = Hyphens.Auto
     ),
     titleSmall = titleSmall.copy(
       fontFamily = lightPhoneFontFamily,
       fontSize = 16.sp,
       lineHeight = 22.sp,
-      letterSpacing = 0.0125.sp
+      letterSpacing = 0.0125.sp,
+      hyphens = Hyphens.Auto
     ),
     bodyLarge = bodyLarge.copy(
       fontFamily = lightPhoneFontFamily,
@@ -105,19 +119,22 @@ private val typography = Typography().run {
       fontFamily = lightPhoneFontFamily,
       fontSize = 14.sp,
       lineHeight = 20.sp,
-      letterSpacing = 0.0107.sp
+      letterSpacing = 0.0107.sp,
+      hyphens = Hyphens.Auto
     ),
     labelMedium = labelMedium.copy(
       fontFamily = lightPhoneFontFamily,
       fontSize = 13.sp,
       lineHeight = 16.sp,
-      letterSpacing = 0.0192.sp
+      letterSpacing = 0.0192.sp,
+      hyphens = Hyphens.Auto
     ),
     labelSmall = labelSmall.copy(
       fontFamily = lightPhoneFontFamily,
       fontSize = 12.sp,
       lineHeight = 16.sp,
-      letterSpacing = 0.025.sp
+      letterSpacing = 0.025.sp,
+      hyphens = Hyphens.Auto
     )
   )
 }
@@ -180,13 +197,17 @@ private val lightExtendedColors: ExtendedColors get() = darkExtendedColors
 
 private val darkExtendedColors = ExtendedColors(
   neutralSurface = Color(0x14FFFFFF),
+  neutralFill = Color(0x33FFFFFF),
   colorOnCustom = Color(0xFFFFFFFF),
   colorOnCustomVariant = Color(0xB3FFFFFF),
+  // Light monochrome: neutral grays instead of Molly's violet tints.
+  colorSecondaryContainer1 = Color(0xFF1A1A1A),
   colorSurface1 = Color(0xFF050505),
   colorSurface2 = Color(0xFF0A0A0A),
   colorSurface3 = Color(0xFF0F0F0F),
   colorSurface4 = Color(0xFF141414),
   colorSurface5 = Color(0xFF181818),
+  colorSurfaceVariantFill = Color(0x33FFFFFF),
   colorTransparent1 = Color(0x0AFFFFFF),
   colorTransparent2 = Color(0x1FFFFFFF),
   colorTransparent3 = Color(0x29FFFFFF),
@@ -202,7 +223,9 @@ private val darkExtendedColors = ExtendedColors(
   colorNeutralInverse = Color(0xE0FFFFFF),
   colorNeutralVariantInverse = Color(0xA3FFFFFF),
   colorWarning = Color(0x1FEB977D),
-  colorOnWarning = Color(0xFFEB977D)
+  colorOnWarning = Color(0xFFEB977D),
+  colorAlert = Color(0xFFF44336),
+  colorAlertDisabled = Color(0x80F44336)
 )
 
 private val darkColorScheme = darkColorScheme(
@@ -415,6 +438,19 @@ fun colorAttribute(@AttrRes id: Int): Color {
     colorResource(typedValue.resourceId)
   } else {
     Color.Unspecified
+  }
+}
+
+/**
+ * Applies the light color scheme to [content] regardless of the ambient theme, leaving typography and shapes untouched.
+ */
+@Composable
+fun ForceLightColors(content: @Composable () -> Unit) {
+  CompositionLocalProvider(LocalExtendedColors provides lightExtendedColors) {
+    MaterialTheme(
+      colorScheme = lightColorScheme,
+      content = content
+    )
   }
 }
 

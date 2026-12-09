@@ -5,10 +5,10 @@ import androidx.annotation.NonNull;
 import org.signal.core.util.logging.Log;
 import org.signal.ringrtc.CallException;
 import org.signal.ringrtc.CallManager;
-import org.thoughtcrime.securesms.dependencies.AppDependencies;
 import org.thoughtcrime.securesms.events.WebRtcViewModel;
 import org.thoughtcrime.securesms.ringrtc.OutgoingVideoSourceRouter;
 import org.thoughtcrime.securesms.ringrtc.RemotePeer;
+import org.thoughtcrime.securesms.service.webrtc.state.CallSetupState;
 import org.thoughtcrime.securesms.service.webrtc.state.WebRtcServiceState;
 import org.signal.core.util.AppForegroundObserver;
 import org.thoughtcrime.securesms.webrtc.audio.SignalAudioManager;
@@ -34,7 +34,7 @@ public class CallSetupActionProcessorDelegate extends WebRtcActionProcessor {
       return currentState;
     }
 
-    Log.i(tag, "handleCallConnected(): call_id: " + remotePeer.getCallId());
+    Log.i(tag, "handleCallConnected(): call_id: " + remotePeer.getCallId() + " callState: " + currentState.getCallInfoState().getCallState());
 
     RemotePeer activePeer = currentState.getCallInfoState().requireActivePeer();
 
@@ -46,9 +46,16 @@ public class CallSetupActionProcessorDelegate extends WebRtcActionProcessor {
 
     AppForegroundObserver.removeListener(webRtcInteractor.getForegroundListener());
     webRtcInteractor.startAudioCommunication();
-    webRtcInteractor.activateCall(activePeer.getId());
+    if (currentState.getCallSetupState(activePeer).usesTelecom()) {
+      webRtcInteractor.activateCall(activePeer.getId(), activePeer.getCallId().longValue(), currentState.getCallSetupState(activePeer).isAcceptWithVideo());
+    }
 
     activePeer.connected();
+
+    OutgoingVideoSourceRouter router = currentState.getVideoState().getRouter();
+    if (router != null) {
+      router.setVanitySink(null);
+    }
 
     boolean localVideoEnabled  = currentState.getLocalDeviceState().getCameraState().isEnabled();
     boolean remoteVideoEnabled = currentState.getCallSetupState(activePeer).isRemoteVideoOffer();
@@ -63,9 +70,9 @@ public class CallSetupActionProcessorDelegate extends WebRtcActionProcessor {
                                .changeLocalDeviceState()
                                .build();
 
-    boolean isRemoteVideoOffer = currentState.getCallSetupState(activePeer).isRemoteVideoOffer();
+    CallSetupState callSetupState = currentState.getCallSetupState(activePeer);
 
-    webRtcInteractor.setCallInProgressNotification(TYPE_ESTABLISHED, activePeer, isRemoteVideoOffer);
+    webRtcInteractor.setCallInProgressNotification(TYPE_ESTABLISHED, activePeer, callSetupState.isRemoteVideoOffer(), callSetupState.usesTelecom());
     webRtcInteractor.unregisterPowerButtonReceiver();
 
     try {

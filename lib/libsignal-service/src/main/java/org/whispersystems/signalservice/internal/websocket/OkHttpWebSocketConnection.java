@@ -7,14 +7,14 @@ import org.signal.network.websocket.WebsocketResponse;
 
 import org.jetbrains.annotations.NotNull;
 import org.signal.core.util.logging.Log;
-import org.whispersystems.signalservice.api.push.TrustStore;
+import org.signal.network.config.TrustStore;
 import org.signal.network.exceptions.NonSuccessfulResponseCodeException;
 import org.whispersystems.signalservice.api.util.CredentialsProvider;
-import org.whispersystems.signalservice.api.util.Tls12SocketFactory;
+import org.signal.network.util.Tls12SocketFactory;
 import org.whispersystems.signalservice.api.websocket.HealthMonitor;
 import org.whispersystems.signalservice.api.websocket.WebSocketConnectionState;
-import org.whispersystems.signalservice.internal.configuration.SignalServiceConfiguration;
-import org.whispersystems.signalservice.internal.configuration.SignalServiceUrl;
+import org.signal.network.config.SignalServiceConfiguration;
+import org.signal.network.config.SignalServiceUrl;
 import org.whispersystems.signalservice.internal.util.BlacklistingTrustManager;
 import org.whispersystems.signalservice.internal.util.Util;
 
@@ -25,13 +25,11 @@ import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -61,12 +59,11 @@ import okio.ByteString;
 
 public class OkHttpWebSocketConnection extends WebSocketListener implements WebSocketConnection {
 
-  private static final String TAG                         = OkHttpWebSocketConnection.class.getSimpleName();
-  public static final  int    KEEPALIVE_FREQUENCY_SECONDS = 30;
+  private static final String TAG             = OkHttpWebSocketConnection.class.getSimpleName();
+  private static final int    TIMEOUT_SECONDS = 40;
 
   private final LinkedList<WebSocketRequestMessage> incomingRequests = new LinkedList<>();
   private final Map<Long, OutgoingRequest>          outgoingRequests = new HashMap<>();
-  private final Set<Long>                           keepAlives       = new HashSet<>();
 
   private final String                                    name;
   private final TrustStore                                trustStore;
@@ -147,8 +144,8 @@ public class OkHttpWebSocketConnection extends WebSocketListener implements WebS
                                                                      .sslSocketFactory(new Tls12SocketFactory(sslSocketFactory.getFirst()),
                                                                                        sslSocketFactory.getSecond())
                                                                      .connectionSpecs(serviceUrl.getConnectionSpecs().orElse(Util.immutableList(ConnectionSpec.RESTRICTED_TLS)))
-                                                                     .readTimeout(KEEPALIVE_FREQUENCY_SECONDS + 10, TimeUnit.SECONDS)
-                                                                     .connectTimeout(KEEPALIVE_FREQUENCY_SECONDS + 10, TimeUnit.SECONDS);
+                                                                     .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                                                                     .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
       for (Interceptor interceptor : interceptors) {
         clientBuilder.addInterceptor(interceptor);
@@ -275,27 +272,6 @@ public class OkHttpWebSocketConnection extends WebSocketListener implements WebS
   }
 
   @Override
-  public synchronized void sendKeepAlive() throws IOException {
-    if (client != null) {
-      log("Sending keep alive...");
-      long id = System.currentTimeMillis();
-      byte[] message = new WebSocketMessage.Builder()
-                                           .type(WebSocketMessage.Type.REQUEST)
-                                           .request(new WebSocketRequestMessage.Builder()
-                                                                               .id(id)
-                                                                               .path("/v1/keepalive")
-                                                                               .verb("GET")
-                                                                               .build())
-                                           .build()
-                                           .encode();
-      keepAlives.add(id);
-      if (!client.send(ByteString.of(message))) {
-        throw new IOException("Write failed!");
-      }
-    }
-  }
-
-  @Override
   public synchronized void onOpen(WebSocket webSocket, Response response) {
     if (client != null) {
       log("onOpen() connected");
@@ -320,8 +296,6 @@ public class OkHttpWebSocketConnection extends WebSocketListener implements WebS
           if (message.response.status >= 400) {
             healthMonitor.onMessageError(message.response.status, credentialsProvider.isPresent());
           }
-        } else if (keepAlives.remove(message.response.id)) {
-          healthMonitor.onKeepAliveResponse(message.response.id, credentialsProvider.isPresent());
         }
       }
 
@@ -360,7 +334,7 @@ public class OkHttpWebSocketConnection extends WebSocketListener implements WebS
     Iterator<Map.Entry<Long, OutgoingRequest>> iterator = outgoingRequests.entrySet().iterator();
 
     IOException exception;
-    if (code == 403 || code == 4401) {
+    if (code == 403 || code == 4401 || code == 4409) {
       exception = new NonSuccessfulResponseCodeException(code);
     } else {
       exception = new SocketException("Closed unexpectedly");

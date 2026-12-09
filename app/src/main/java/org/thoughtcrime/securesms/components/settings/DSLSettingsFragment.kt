@@ -11,12 +11,15 @@ import androidx.annotation.MenuRes
 import androidx.annotation.StringRes
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import org.signal.core.ui.logging.LoggingFragment
 import org.thoughtcrime.securesms.R
 import org.thoughtcrime.securesms.util.Material3OnScrollHelper
+import org.thoughtcrime.securesms.util.SystemWindowInsetsSetter
 import org.thoughtcrime.securesms.util.adapter.mapping.MappingAdapter
 
 /**
@@ -30,14 +33,44 @@ abstract class DSLSettingsFragment(
   protected var layoutManagerProducer: (Context) -> RecyclerView.LayoutManager = { context -> LinearLayoutManager(context) }
 ) : LoggingFragment(layoutId) {
 
+  companion object {
+    /**
+     * False for hosts that close this screen some other way, like a split-pane detail root that is closed by picking
+     * something else from the list. Read when the view is created, so the icon never shows.
+     */
+    const val ARG_SHOWS_NAVIGATION_ICON = "dsl_settings_shows_navigation_icon"
+  }
+
   protected var recyclerView: RecyclerView? = null
     private set
 
   private var toolbar: Toolbar? = null
 
+  /**
+   * Set by layouts that anchor the list to the top of the toolbar rather than below it. Those lists scroll
+   * behind the toolbar, so they have to carry the status bar inset and the toolbar height themselves.
+   */
+  protected open val listScrollsBehindToolbar: Boolean = false
+
+  /**
+   * Set by layouts with text input inside the list. The host windows are edge-to-edge, so `adjustResize` no
+   * longer shrinks the window when the keyboard opens; the list has to carry the IME inset itself to keep the
+   * focused field visible.
+   */
+  protected open val listAvoidsKeyboard: Boolean = false
+
+  /**
+   * Cleared by layouts that anchor another view below the list, like a bottom action button. That view carries
+   * the navigation bar inset instead, so the list must not pad for it as well.
+   */
+  protected open val listClearsNavigationBar: Boolean = true
+
   @CallSuper
   override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
     toolbar = view.findViewById(R.id.toolbar)
+    if (arguments?.getBoolean(ARG_SHOWS_NAVIGATION_ICON, true) == false) {
+      toolbar?.navigationIcon = null
+    }
 
     if (titleId != -1) {
       toolbar?.setTitle(titleId)
@@ -70,10 +103,42 @@ abstract class DSLSettingsFragment(
       }
     }
 
+    applyEdgeToEdgeInsets()
+
     when (settingsAdapter) {
       is ConcatAdapter -> bindAdapters(settingsAdapter)
       is MappingAdapter -> bindAdapter(settingsAdapter)
       else -> error("Illegal adapter subtype: ${settingsAdapter.javaClass.simpleName}")
+    }
+  }
+
+  /**
+   * The toolbar tint extends behind the status bar and the list scrolls clear of the navigation bar, unless the host
+   * already insets this fragment ([isInsetByHost]).
+   */
+  private fun applyEdgeToEdgeInsets() {
+    if (listScrollsBehindToolbar) {
+      recyclerView?.let { recycler ->
+        recycler.clipToPadding = false
+        recycler.updatePadding(top = recycler.paddingTop + resources.getDimensionPixelSize(R.dimen.signal_m3_toolbar_height))
+      }
+    }
+
+    if (isInsetByHost()) {
+      return
+    }
+
+    toolbar?.let { insetToolbarForStatusBar(it, viewLifecycleOwner) }
+
+    recyclerView?.let { recycler ->
+      val insetTypes = (if (listClearsNavigationBar) WindowInsetsCompat.Type.navigationBars() else 0) or
+        (if (listScrollsBehindToolbar) WindowInsetsCompat.Type.statusBars() else 0) or
+        (if (listAvoidsKeyboard) WindowInsetsCompat.Type.ime() else 0)
+
+      if (insetTypes != 0) {
+        recycler.clipToPadding = false
+        SystemWindowInsetsSetter.attach(recycler, viewLifecycleOwner, insetTypes)
+      }
     }
   }
 

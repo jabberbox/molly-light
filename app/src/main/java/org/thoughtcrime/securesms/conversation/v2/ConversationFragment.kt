@@ -6,6 +6,7 @@
 package org.thoughtcrime.securesms.conversation.v2
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.ActivityOptions
 import android.app.PendingIntent
@@ -19,6 +20,7 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.PointF
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
@@ -27,12 +29,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Browser
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
@@ -42,8 +45,11 @@ import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.AnimationUtils
 import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.Space
 import android.widget.TextView
 import android.widget.TextView.OnEditorActionListener
 import android.widget.Toast
@@ -51,28 +57,37 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.annotation.MainThread
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.SearchView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintSet
+import androidx.core.animation.doOnEnd
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutManagerCompat
-import androidx.core.os.bundleOf
+import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
-import androidx.core.view.doOnNextLayout
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.fragment.app.DialogFragment
-import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentResultListener
 import androidx.fragment.app.activityViewModels
-import androidx.fragment.app.commit
 import androidx.fragment.app.viewModels
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -106,38 +121,58 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.greenrobot.eventbus.EventBus
-import org.greenrobot.eventbus.Subscribe
-import org.greenrobot.eventbus.ThreadMode
+import org.signal.core.models.database.StickerRecord
 import org.signal.core.models.media.Media
 import org.signal.core.models.media.TransformProperties
+import org.signal.core.models.recipients.RecipientId
 import org.signal.core.ui.BottomSheetUtil
+import org.signal.core.ui.compose.keyboard.KeyboardSheetAction
+import org.signal.core.ui.compose.keyboard.KeyboardSheetController
+import org.signal.core.ui.compose.theme.SignalTheme
 import org.signal.core.ui.getWindowSizeClass
 import org.signal.core.ui.isSplitPane
 import org.signal.core.ui.logging.LoggingFragment
 import org.signal.core.ui.permissions.Permissions
 import org.signal.core.ui.util.ThemeUtil
+import org.signal.core.ui.util.ViewUtil
 import org.signal.core.ui.view.Stub
+import org.signal.core.ui.viewModel
 import org.signal.core.util.ByteLimitInputFilter
 import org.signal.core.util.Debouncer
 import org.signal.core.util.DrawableUtil
 import org.signal.core.util.PendingIntentFlags
 import org.signal.core.util.Result
 import org.signal.core.util.ThreadUtil
+import org.signal.core.util.atMidnight
+import org.signal.core.util.atUTC
+import org.signal.core.util.collectFlowOnViewLifecycle
 import org.signal.core.util.concurrent.LifecycleDisposable
 import org.signal.core.util.concurrent.ListenableFuture
+import org.signal.core.util.concurrent.SignalDispatchers
 import org.signal.core.util.concurrent.addTo
 import org.signal.core.util.dp
+import org.signal.core.util.encourageNewBrowserTab
+import org.signal.core.util.eventbus.EventBus
+import org.signal.core.util.eventbus.RestartableSubscription
+import org.signal.core.util.eventbus.ThreadMode
+import org.signal.core.util.invite.InviteActions
 import org.signal.core.util.logging.Log
 import org.signal.core.util.orNull
 import org.signal.core.util.requireDrawable
 import org.signal.core.util.requireParcelableCompat
 import org.signal.core.util.setActionItemTint
+import org.signal.core.util.toMillis
+import org.signal.emoji.EmojiEventListener
+import org.signal.mediakeyboard.MediaKeyboardAction
+import org.signal.mediakeyboard.MediaKeyboardTab
+import org.signal.mediakeyboard.data.KeyboardSticker
+import org.signal.remoteconfig.RemoteConfig
 import org.signal.ringrtc.CallLinkRootKey
 import org.thoughtcrime.securesms.BlockUnblockDialog
 import org.thoughtcrime.securesms.MainActivity
@@ -153,9 +188,7 @@ import org.thoughtcrime.securesms.components.AnimatingToggle
 import org.thoughtcrime.securesms.components.ComposeText
 import org.thoughtcrime.securesms.components.ConversationSearchBottomBar
 import org.thoughtcrime.securesms.components.HidingLinearLayout
-import org.thoughtcrime.securesms.components.InputAwareConstraintLayout
 import org.thoughtcrime.securesms.components.InputPanel
-import org.thoughtcrime.securesms.components.InsetAwareConstraintLayout
 import org.thoughtcrime.securesms.components.ProgressCardDialogFragment
 import org.thoughtcrime.securesms.components.RotatedTiledDrawable
 import org.thoughtcrime.securesms.components.ScrollToPositionDelegate
@@ -163,10 +196,7 @@ import org.thoughtcrime.securesms.components.SendButton
 import org.thoughtcrime.securesms.components.SignalProgressDialog
 import org.thoughtcrime.securesms.components.ViewBinderDelegate
 import org.thoughtcrime.securesms.components.compose.ActionModeTopBarView
-import org.thoughtcrime.securesms.components.compose.DeleteSyncEducationDialog
-import org.thoughtcrime.securesms.components.emoji.EmojiEventListener
-import org.thoughtcrime.securesms.components.emoji.MediaKeyboard
-import org.thoughtcrime.securesms.components.emoji.RecentEmojiPageModel
+import org.thoughtcrime.securesms.components.emoji.RecentEmojiStore
 import org.thoughtcrime.securesms.components.location.SignalPlace
 import org.thoughtcrime.securesms.components.mention.MentionAnnotation
 import org.thoughtcrime.securesms.components.menu.ActionItem
@@ -180,10 +210,13 @@ import org.thoughtcrime.securesms.components.voice.VoiceNotePlaybackState
 import org.thoughtcrime.securesms.components.voice.VoiceNotePlayerView
 import org.thoughtcrime.securesms.compose.FragmentBackPressedInfo
 import org.thoughtcrime.securesms.compose.FragmentBackPressedInfoProvider
+import org.thoughtcrime.securesms.contacts.SystemContactUris
 import org.thoughtcrime.securesms.contacts.paged.ContactSearchKey.RecipientSearchKey
 import org.thoughtcrime.securesms.contactshare.Contact
 import org.thoughtcrime.securesms.contactshare.ContactUtil
-import org.thoughtcrime.securesms.contactshare.SharedContactDetailsActivity
+import org.thoughtcrime.securesms.contactshare.SharedContactDetailsActivityV2
+import org.thoughtcrime.securesms.contactshare.SharedContactSource
+import org.thoughtcrime.securesms.contactshare.resolveOrCreateSignalRecipient
 import org.thoughtcrime.securesms.conversation.AttachmentKeyboardButton
 import org.thoughtcrime.securesms.conversation.BadDecryptLearnMoreDialog
 import org.thoughtcrime.securesms.conversation.ConversationAdapter
@@ -197,10 +230,6 @@ import org.thoughtcrime.securesms.conversation.ConversationItemSelection
 import org.thoughtcrime.securesms.conversation.ConversationItemSwipeCallback
 import org.thoughtcrime.securesms.conversation.ConversationMessage
 import org.thoughtcrime.securesms.conversation.ConversationOptionsMenu
-import org.thoughtcrime.securesms.conversation.ConversationReactionDelegate
-import org.thoughtcrime.securesms.conversation.ConversationReactionOverlay
-import org.thoughtcrime.securesms.conversation.ConversationReactionOverlay.OnActionSelectedListener
-import org.thoughtcrime.securesms.conversation.ConversationReactionOverlay.OnHideListener
 import org.thoughtcrime.securesms.conversation.ConversationSearchViewModel
 import org.thoughtcrime.securesms.conversation.ConversationUpdateTick
 import org.thoughtcrime.securesms.conversation.MarkReadHelper
@@ -208,6 +237,7 @@ import org.thoughtcrime.securesms.conversation.MenuState
 import org.thoughtcrime.securesms.conversation.MessageSendType
 import org.thoughtcrime.securesms.conversation.MessageStyler.getStyling
 import org.thoughtcrime.securesms.conversation.PinnedMessagesBottomSheet
+import org.thoughtcrime.securesms.conversation.ReactionAction
 import org.thoughtcrime.securesms.conversation.ReenableScheduledMessagesDialogFragment
 import org.thoughtcrime.securesms.conversation.ScheduleMessageContextMenu
 import org.thoughtcrime.securesms.conversation.ScheduleMessageDialogCallback
@@ -215,7 +245,6 @@ import org.thoughtcrime.securesms.conversation.ScheduleMessageTimePickerBottomSh
 import org.thoughtcrime.securesms.conversation.ScheduleMessageTimePickerBottomSheet.Companion.showSchedule
 import org.thoughtcrime.securesms.conversation.ScheduledMessagesBottomSheet
 import org.thoughtcrime.securesms.conversation.ScheduledMessagesRepository
-import org.thoughtcrime.securesms.conversation.SelectedConversationModel
 import org.thoughtcrime.securesms.conversation.ShowAdminsBottomSheetDialog
 import org.thoughtcrime.securesms.conversation.clicklisteners.PollVotesFragment
 import org.thoughtcrime.securesms.conversation.colors.ChatColors
@@ -246,7 +275,11 @@ import org.thoughtcrime.securesms.conversation.v2.groups.ConversationGroupViewMo
 import org.thoughtcrime.securesms.conversation.v2.items.ChatColorsDrawable
 import org.thoughtcrime.securesms.conversation.v2.items.InteractiveConversationElement
 import org.thoughtcrime.securesms.conversation.v2.keyboard.AttachmentKeyboardFragment
+import org.thoughtcrime.securesms.conversation.v2.keyboard.LightKeyboardFragment
+import org.thoughtcrime.securesms.conversation.v2.keyboard.LightKeyboardSettings
 import org.thoughtcrime.securesms.database.DraftTable
+import org.thoughtcrime.securesms.database.SignalDatabase
+import org.thoughtcrime.securesms.database.StickerTables
 import org.thoughtcrime.securesms.database.model.IdentityRecord
 import org.thoughtcrime.securesms.database.model.InMemoryMessageRecord
 import org.thoughtcrime.securesms.database.model.Mention
@@ -254,16 +287,15 @@ import org.thoughtcrime.securesms.database.model.MessageId
 import org.thoughtcrime.securesms.database.model.MessageRecord
 import org.thoughtcrime.securesms.database.model.MmsMessageRecord
 import org.thoughtcrime.securesms.database.model.Quote
-import org.thoughtcrime.securesms.database.model.StickerRecord
+import org.thoughtcrime.securesms.database.model.StickerPackId
+import org.thoughtcrime.securesms.database.model.StickerPackKey
 import org.thoughtcrime.securesms.database.model.databaseprotos.BodyRangeList
+import org.thoughtcrime.securesms.databinding.V2ConversationBackgroundBinding
 import org.thoughtcrime.securesms.databinding.V2ConversationFragmentBinding
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.events.GroupCallPeekEvent
-import org.thoughtcrime.securesms.giph.mp4.GiphyMp4ItemDecoration
-import org.thoughtcrime.securesms.giph.mp4.GiphyMp4PlaybackController
-import org.thoughtcrime.securesms.giph.mp4.GiphyMp4PlaybackPolicy
-import org.thoughtcrime.securesms.giph.mp4.GiphyMp4ProjectionPlayerHolder
-import org.thoughtcrime.securesms.giph.mp4.GiphyMp4ProjectionRecycler
+import org.thoughtcrime.securesms.giph.mp4.GiphyMp4SaveResult
+import org.thoughtcrime.securesms.giph.mp4.GiphyMp4ViewModel
 import org.thoughtcrime.securesms.groups.GroupId
 import org.thoughtcrime.securesms.groups.GroupMigrationMembershipChange
 import org.thoughtcrime.securesms.groups.memberlabel.MemberLabelActivity
@@ -276,32 +308,29 @@ import org.thoughtcrime.securesms.groups.ui.invitesandrequests.invite.GroupLinkI
 import org.thoughtcrime.securesms.groups.ui.managegroup.dialogs.GroupDescriptionDialog
 import org.thoughtcrime.securesms.groups.ui.migration.GroupsV1MigrationInfoBottomSheetDialogFragment
 import org.thoughtcrime.securesms.groups.ui.migration.GroupsV1MigrationSuggestionsDialog
+import org.thoughtcrime.securesms.groups.v2.GroupAddMembersResult
 import org.thoughtcrime.securesms.groups.v2.GroupBlockJoinRequestResult
-import org.thoughtcrime.securesms.invites.InviteActions
 import org.thoughtcrime.securesms.jobs.AttachmentBackfill
 import org.thoughtcrime.securesms.jobs.ServiceOutageDetectionJob
-import org.thoughtcrime.securesms.keyboard.KeyboardPage
-import org.thoughtcrime.securesms.keyboard.KeyboardPagerFragment
-import org.thoughtcrime.securesms.keyboard.KeyboardPagerViewModel
 import org.thoughtcrime.securesms.keyboard.KeyboardUtil
-import org.thoughtcrime.securesms.keyboard.emoji.EmojiKeyboardPageFragment
-import org.thoughtcrime.securesms.keyboard.emoji.search.EmojiSearchFragment
-import org.thoughtcrime.securesms.keyboard.gif.GifKeyboardPageFragment
-import org.thoughtcrime.securesms.keyboard.sticker.StickerKeyboardPageFragment
 import org.thoughtcrime.securesms.keyboard.sticker.StickerSearchDialogFragment
+import org.thoughtcrime.securesms.keyvalue.SettingsValues.MediaKeyboardMode
 import org.thoughtcrime.securesms.keyvalue.SignalStore
+import org.thoughtcrime.securesms.keyvalue.reactions
 import org.thoughtcrime.securesms.linkpreview.LinkPreview
 import org.thoughtcrime.securesms.linkpreview.LinkPreviewViewModelV2
 import org.thoughtcrime.securesms.longmessage.LongMessageFragment
-import org.thoughtcrime.securesms.main.MainNavigationChatDetailRouter
-import org.thoughtcrime.securesms.main.MainNavigationDetailLocation
-import org.thoughtcrime.securesms.main.MainNavigationListLocation
+import org.thoughtcrime.securesms.main.MainDetailRoute
+import org.thoughtcrime.securesms.main.MainListRoute
+import org.thoughtcrime.securesms.main.MainNavigationEventSink
+import org.thoughtcrime.securesms.main.MainNavigationEvents
 import org.thoughtcrime.securesms.main.MainNavigationViewModel
 import org.thoughtcrime.securesms.main.MainSnackbarHostKey
+import org.thoughtcrime.securesms.mediakeyboard.SignalMediaKeyboardRepository
 import org.thoughtcrime.securesms.mediaoverview.MediaOverviewActivity
 import org.thoughtcrime.securesms.mediapreview.MediaIntentFactory
-import org.thoughtcrime.securesms.mediapreview.MediaPreviewV2Activity
 import org.thoughtcrime.securesms.mediasend.MediaSendActivityResult
+import org.thoughtcrime.securesms.mediaviewer.MediaViewerActivity
 import org.thoughtcrime.securesms.messagerequests.MessageRequestRepository
 import org.thoughtcrime.securesms.mms.AttachmentManager
 import org.thoughtcrime.securesms.mms.AudioSlide
@@ -328,24 +357,29 @@ import org.thoughtcrime.securesms.reactions.ReactionsBottomSheetDialogFragment
 import org.thoughtcrime.securesms.reactions.any.ReactWithAnyEmojiBottomSheetDialogFragment
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.recipients.RecipientExporter
-import org.thoughtcrime.securesms.recipients.RecipientId
 import org.thoughtcrime.securesms.recipients.ui.about.AboutSheet
 import org.thoughtcrime.securesms.recipients.ui.bottomsheet.RecipientBottomSheetDialogFragment
 import org.thoughtcrime.securesms.recipients.ui.disappearingmessages.RecipientDisappearingMessagesActivity
-import org.thoughtcrime.securesms.registration.ui.RegistrationActivity
+import org.thoughtcrime.securesms.registration.ui.RegistrationIntents
 import org.thoughtcrime.securesms.revealable.ViewOnceMessageActivity
 import org.thoughtcrime.securesms.revealable.ViewOnceUtil
 import org.thoughtcrime.securesms.safety.SafetyNumberBottomSheet
+import org.thoughtcrime.securesms.sharing.MultiShareArgs
 import org.thoughtcrime.securesms.sharing.v2.ShareActivity
 import org.thoughtcrime.securesms.sms.MessageSender
 import org.thoughtcrime.securesms.stickers.StickerEventListener
 import org.thoughtcrime.securesms.stickers.StickerLocator
 import org.thoughtcrime.securesms.stickers.StickerPackInstallEvent
+import org.thoughtcrime.securesms.stickers.StickerUrl
+import org.thoughtcrime.securesms.stickers.manage.StickerManagementRepository
 import org.thoughtcrime.securesms.stickers.manage.StickerManagementScreen
-import org.thoughtcrime.securesms.stickers.preview.StickerPackPreviewActivity
+import org.thoughtcrime.securesms.stickers.preview.StickerFavoriteRepository
+import org.thoughtcrime.securesms.stickers.preview.StickerPackPreviewActivityV2
+import org.thoughtcrime.securesms.stickers.preview.StickerPreviewBottomSheet
 import org.thoughtcrime.securesms.stories.StoryViewerArgs
 import org.thoughtcrime.securesms.stories.viewer.StoryViewerActivity
 import org.thoughtcrime.securesms.util.BubbleUtil
+import org.thoughtcrime.securesms.util.CachedInflater
 import org.thoughtcrime.securesms.util.CommunicationActions
 import org.thoughtcrime.securesms.util.ConversationUtil
 import org.thoughtcrime.securesms.util.DateUtils
@@ -361,13 +395,11 @@ import org.thoughtcrime.securesms.util.MessageConstraintsUtil.getEditMessageThre
 import org.thoughtcrime.securesms.util.MessageConstraintsUtil.isValidEditMessageSend
 import org.thoughtcrime.securesms.util.MessageUtil
 import org.thoughtcrime.securesms.util.PlayStoreUtil
-import org.thoughtcrime.securesms.util.RemoteConfig
+import org.thoughtcrime.securesms.util.Projection
 import org.thoughtcrime.securesms.util.SignalLocalMetrics
-import org.thoughtcrime.securesms.util.TextSecurePreferences
-import org.thoughtcrime.securesms.util.ViewUtil
-import org.thoughtcrime.securesms.util.atMidnight
-import org.thoughtcrime.securesms.util.atUTC
+import org.thoughtcrime.securesms.util.UriUtil
 import org.thoughtcrime.securesms.util.doAfterNextLayout
+import org.thoughtcrime.securesms.util.fragments.findListener
 import org.thoughtcrime.securesms.util.fragments.requireListener
 import org.thoughtcrime.securesms.util.getPoll
 import org.thoughtcrime.securesms.util.getQuote
@@ -378,36 +410,37 @@ import org.thoughtcrime.securesms.util.hasNonTextSlide
 import org.thoughtcrime.securesms.util.isValidReactionTarget
 import org.thoughtcrime.securesms.util.padding
 import org.thoughtcrime.securesms.util.setIncognitoKeyboardEnabled
-import org.thoughtcrime.securesms.util.toMillis
-import org.thoughtcrime.securesms.util.viewModel
+import org.thoughtcrime.securesms.util.views.SimpleProgressDialog
 import org.thoughtcrime.securesms.util.visible
 import org.thoughtcrime.securesms.verify.VerifyIdentityActivity
+import org.thoughtcrime.securesms.video.inline.InlineVideoCell
+import org.thoughtcrime.securesms.video.inline.InlineVideoController
 import org.thoughtcrime.securesms.wallpaper.ChatWallpaper
 import org.thoughtcrime.securesms.wallpaper.ChatWallpaperDimLevelUtil
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Locale
 import java.util.Optional
 import java.util.concurrent.ExecutionException
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
+import androidx.compose.ui.graphics.Color as ComposeColor
+import org.signal.appsettings.R as AppSettingsR
 import org.signal.core.ui.R as CoreUiR
+import org.signal.core.util.R as CoreUtilsR
 
 /**
  * A single unified fragment for Conversations.
  */
 class ConversationFragment :
-  LoggingFragment(R.layout.v2_conversation_fragment),
+  LoggingFragment(),
   ReactWithAnyEmojiBottomSheetDialogFragment.Callback,
   ReactionsBottomSheetDialogFragment.Callback,
-  EmojiKeyboardPageFragment.Callback,
   EmojiEventListener,
-  GifKeyboardPageFragment.Host,
   StickerEventListener,
-  StickerKeyboardPageFragment.Callback,
-  MediaKeyboard.MediaKeyboardListener,
-  EmojiSearchFragment.Callback,
+  StickerSearchDialogFragment.Callback,
   ScheduleMessageTimePickerBottomSheet.ScheduleCallback,
   ScheduleMessageDialogCallback,
   ConversationBottomSheetCallback,
@@ -424,15 +457,15 @@ class ConversationFragment :
 
     private const val ACTION_PINNED_SHORTCUT = "action_pinned_shortcut"
     private const val SAVED_STATE_IS_SEARCH_REQUESTED = "is_search_requested"
-    private const val EMOJI_SEARCH_FRAGMENT_TAG = "EmojiSearchFragment"
     private const val MESSAGE_DETAILS_TAG = "MessageDetailsFragment"
 
+    /** Message rows the expanded media keyboard has to leave in view. */
+    private const val MINIMUM_VISIBLE_MESSAGES_DP: Int = 96
+
     private const val SCROLL_HEADER_ANIMATION_DURATION: Long = 100L
+    private const val STICKER_CONFIRMATION_INPUT_PANEL_DURATION_MS: Long = 250L
     private const val SCROLL_HEADER_CLOSE_DELAY: Long = SCROLL_HEADER_ANIMATION_DURATION * 4
     private const val IS_SCROLLED_TO_BOTTOM_THRESHOLD: Int = 2
-
-    private const val ATTACHMENT_KEYBOARD_FRAGMENT_CREATOR_ID = 1
-    private const val MEDIA_KEYBOARD_FRAGMENT_CREATOR_ID = 2
 
     private val RECEIVE_CONTENT_MIME_TYPES = arrayOf(
       "image/jpeg",
@@ -445,12 +478,20 @@ class ConversationFragment :
     )
   }
 
+  /**
+   * Notified when a conversation opened with share data that [ConversationArgs.mayOpenMediaEditor] flagged won't be
+   * opening an editor after all.
+   */
+  interface MediaEditorHandoffListener {
+    fun onMediaEditorNotOpened()
+  }
+
   private val args: ConversationArgs by lazy {
     ConversationIntents.readArgsFromBundle(requireArguments())
   }
 
   private val conversationRecipientRepository: ConversationRecipientRepository by viewModel {
-    ConversationRecipientRepository(args.threadId)
+    ConversationRecipientRepository(args.threadId, args.recipientId)
   }
 
   private val messageRequestRepository: MessageRequestRepository by lazy {
@@ -458,7 +499,8 @@ class ConversationFragment :
   }
 
   private val disposables = LifecycleDisposable()
-  private val binding by ViewBinderDelegate(bindingFactory = V2ConversationFragmentBinding::bind, onBindingWillBeDestroyed = { _binding ->
+  private val backgroundBinding by ViewBinderDelegate(bindingFactory = { V2ConversationBackgroundBinding.bind(conversationBackground) })
+  private val binding by ViewBinderDelegate(bindingFactory = { V2ConversationFragmentBinding.bind(conversationContent) }, onBindingWillBeDestroyed = { _binding ->
     _binding.conversationInputPanel.embeddedTextEditor.apply {
       setOnEditorActionListener(null)
       setCursorPositionChangedListener(null)
@@ -520,8 +562,6 @@ class ConversationFragment :
     ConversationSearchViewModel(getString(R.string.note_to_self))
   }
 
-  private val keyboardPagerViewModel: KeyboardPagerViewModel by activityViewModels()
-
   private val stickerViewModel: StickerSuggestionsViewModel by viewModel {
     StickerSuggestionsViewModel()
   }
@@ -530,17 +570,16 @@ class ConversationFragment :
     InlineQueryViewModelV2(conversationRecipientRepository)
   }
 
-  private val shareDataTimestampViewModel: ShareDataTimestampViewModel by activityViewModels()
-
   private val mainNavigationViewModel: MainNavigationViewModel by activityViewModels { MainNavigationViewModel.Factory() }
 
   private val inlineQueryController: InlineQueryResultsControllerV2 by lazy {
     InlineQueryResultsControllerV2(
       this,
       args.threadId,
+      args.recipientId,
       inlineQueryViewModel,
       inputPanel,
-      (requireView() as ViewGroup),
+      (conversationContent as ViewGroup),
       composeText
     )
   }
@@ -553,13 +592,12 @@ class ConversationFragment :
   private val colorizer = ColorizerV2()
   private val textDraftSaveDebouncer = Debouncer(500)
   private val doubleTapToEditDebouncer = DoubleClickDebouncer(200)
-  private val recentEmojis: RecentEmojiPageModel by lazy { RecentEmojiPageModel(AppDependencies.application, TextSecurePreferences.RECENT_STORAGE_KEY) }
+  private val recentEmojis: RecentEmojiStore by lazy { RecentEmojiStore(AppDependencies.application, RecentEmojiStore.RECENT_STORAGE_KEY) }
   private val nicknameEditActivityLauncher = registerForActivityResult(NicknameActivity.Contract()) {}
   private val handler = Handler(Looper.getMainLooper())
 
   private lateinit var layoutManager: ConversationLayoutManager
   private lateinit var markReadHelper: MarkReadHelper
-  private lateinit var giphyMp4ProjectionRecycler: GiphyMp4ProjectionRecycler
   private lateinit var addToContactsLauncher: ActivityResultLauncher<Intent>
   private lateinit var conversationActivityResultContracts: ConversationActivityResultContracts
   private lateinit var scrollToPositionDelegate: ScrollToPositionDelegate
@@ -572,7 +610,7 @@ class ConversationFragment :
   private lateinit var conversationItemDecorations: ConversationItemDecorations
   private lateinit var optionsMenuCallback: ConversationOptionsMenuCallback
 
-  private lateinit var chatRouter: MainNavigationChatDetailRouter
+  private lateinit var mainNavigationEventSink: MainNavigationEventSink
 
   private var animationsAllowed = false
   private var pinnedShortcutReceiver: BroadcastReceiver? = null
@@ -584,14 +622,13 @@ class ConversationFragment :
       viewModel.setIsSearchRequested(value)
     }
 
-  private var previousPage: KeyboardPage? = null
-  private var previousPages: Set<KeyboardPage>? = null
+  /** The keyboard the toggle showed before edit mode forced it to emoji. */
+  private var previousTab: MediaKeyboardTab? = null
   private var reShowScheduleMessagesBar: Boolean = false
   private var composeTextEventsListener: ComposeTextEventsListener? = null
   private var dataObserver: DataObserver? = null
   private var menuProvider: ConversationOptionsMenu.Provider? = null
   private var scrollListener: ScrollListener? = null
-  private var keyboardEvents: KeyboardEvents? = null
   private var progressDialog: ProgressCardDialogFragment? = null
   private var firstPinRender: Boolean = true
   private var skipNextBackPressHandling: Boolean = false
@@ -610,8 +647,275 @@ class ConversationFragment :
 
   private val motionEventRelay: MotionEventRelay by viewModels(ownerProducer = { requireActivity() })
 
-  private val container: InputAwareConstraintLayout
-    get() = requireView() as InputAwareConstraintLayout
+  /** The conversation's view hierarchy, hosted inside the ComposeView returned by [onCreateView]. */
+  private lateinit var conversationContent: View
+
+  /** The wallpaper, drawn behind [conversationContent]. */
+  private lateinit var conversationBackground: View
+
+  private val chatScreenViewModel: ChatScreenViewModel by viewModels()
+
+  /** Stable across recomposition, so view code can ask for a keyboard from a click listener. */
+  private val mediaKeyboardController: KeyboardSheetController by lazy(LazyThreadSafetyMode.NONE) {
+    KeyboardSheetController(
+      initialKeyboardHeightPx = chatScreenViewModel.getStoredKeyboardHeight(
+        isLandscape = isLandscape(),
+        minimumPx = resources.getDimensionPixelSize(R.dimen.default_custom_keyboard_size)
+      )
+    )
+  }
+
+  /** Colours for the scrims ChatScreen paints. */
+  private val chatScrims = ChatScrimState()
+
+  /**
+   * Narrows the media keyboard while editing a message, where an edit can only carry text, so
+   * stickers and gifs have nothing to do. Null the rest of the time.
+   */
+  private var mediaKeyboardTabs by mutableStateOf<Set<MediaKeyboardTab>?>(null)
+
+  /**
+   * How much room the expanded media keyboard has to leave the conversation. The toolbar and input
+   * panel are views, so only the fragment can measure them; the rest is message rows.
+   */
+  private var minimumVisibleContentPx by mutableIntStateOf(MINIMUM_VISIBLE_MESSAGES_DP.dp)
+
+  private fun updateMinimumVisibleContent() {
+    if (view == null) {
+      return
+    }
+
+    minimumVisibleContentPx = MINIMUM_VISIBLE_MESSAGES_DP.dp + binding.toolbar.bottom.coerceAtLeast(0) + inputPanel.height
+  }
+
+  private val mediaKeyboardRepository: SignalMediaKeyboardRepository by lazy(LazyThreadSafetyMode.NONE) {
+    SignalMediaKeyboardRepository(requireContext(), recentEmojis)
+  }
+
+  private val stickerConfirmation: ChatStickerConfirmationController by lazy(LazyThreadSafetyMode.NONE) {
+    ChatStickerConfirmationController(
+      moveToTopEnabled = RemoteConfig.internalUser,
+      onSend = { sticker ->
+        mediaKeyboardRepository.stickers.onStickerUsed(sticker)
+        sendKeyboardSticker(sticker)
+      },
+      onToggleFavorite = { sticker -> setStickerFavorite(sticker, favorited = !sticker.isFavorite) },
+      onMoveFavoriteToTop = ::moveFavoriteStickerToTop,
+      onViewPack = { sticker ->
+        sticker.packKey?.let { packKey ->
+          startActivity(StickerPackPreviewActivityV2.createIntent(StickerPackId(sticker.packId), StickerPackKey(packKey)))
+        }
+      },
+      onShowingChanged = ::onStickerConfirmationShowingChanged
+    )
+  }
+
+  private var inputPanelCollapseAnimator: ValueAnimator? = null
+
+  /**
+   * Collapses the input panel down behind the keyboard sheet while a sticker waits to be confirmed,
+   * so the conversation reclaims its space.
+   */
+  private fun onStickerConfirmationShowingChanged(showing: Boolean) {
+    inputPanel.importantForAccessibility = if (showing) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+
+    val targetHeight = if (showing) {
+      0
+    } else {
+      inputPanel.measure(
+        View.MeasureSpec.makeMeasureSpec(inputPanel.width, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+      )
+      inputPanel.measuredHeight
+    }
+
+    inputPanelCollapseAnimator?.cancel()
+    inputPanelCollapseAnimator = ValueAnimator.ofInt(inputPanel.height, targetHeight).apply {
+      duration = STICKER_CONFIRMATION_INPUT_PANEL_DURATION_MS
+      interpolator = FastOutSlowInInterpolator()
+      addUpdateListener { animator ->
+        inputPanel.updateLayoutParams { height = animator.animatedValue as Int }
+      }
+      doOnEnd {
+        if (!showing) {
+          inputPanel.updateLayoutParams { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+        }
+      }
+      start()
+    }
+
+    inputPanel.animate()
+      .alpha(if (showing) 0f else 1f)
+      .setDuration(STICKER_CONFIRMATION_INPUT_PANEL_DURATION_MS)
+      .setInterpolator(FastOutSlowInInterpolator())
+      .start()
+  }
+
+  /**
+   * Dismisses the sticker confirmation and snaps the input panel straight back, so anything that
+   * then grows the panel (like a quote) measures and animates against its real height.
+   */
+  private fun dismissStickerConfirmationImmediately() {
+    stickerConfirmation.dismiss()
+    inputPanelCollapseAnimator?.end()
+    inputPanel.animate().cancel()
+    inputPanel.alpha = 1f
+  }
+
+  private fun sendKeyboardSticker(sticker: KeyboardSticker) {
+    viewLifecycleOwner.lifecycleScope.launch {
+      val record = withContext(Dispatchers.Default) {
+        SignalDatabase.stickers.getSticker(sticker.packId, sticker.stickerId.toInt(), false)
+      }
+
+      if (record != null) {
+        sendSticker(stickerRecord = record, clearCompose = false)
+      }
+    }
+  }
+
+  /** Header describing who a sticker sent now would reply to, matching whether [sendSticker] will attach the quote. */
+  private suspend fun stickerReplyHeader(): String? {
+    val authorId = inputPanel.quote.orNull()?.author ?: return null
+    val author = withContext(Dispatchers.Default) { Recipient.resolved(authorId) }
+
+    return if (author.isSelf) {
+      getString(R.string.ChatStickerConfirmation__reply_to_yourself)
+    } else {
+      getString(R.string.ChatStickerConfirmation__reply_to_s, author.getDisplayName(requireContext()))
+    }
+  }
+
+  private fun setStickerFavorite(sticker: KeyboardSticker, favorited: Boolean) {
+    val packKey = sticker.packKey ?: return
+    viewLifecycleOwner.lifecycleScope.launch {
+      val result = withContext(SignalDispatchers.IO) {
+        StickerFavoriteRepository.setFavorite(sticker.packId, packKey, sticker.stickerId.toInt(), favorited = favorited)
+      }
+
+      when (result) {
+        StickerFavoriteRepository.SetFavoriteResult.SUCCESS -> {
+          stickerConfirmation.onFavoriteChanged(sticker, favorited)
+          snackbar(if (favorited) R.string.StickerFavorites__added_to_favorites else R.string.StickerFavorites__removed_from_favorites, duration = Snackbar.LENGTH_SHORT)
+        }
+        StickerFavoriteRepository.SetFavoriteResult.LIMIT_REACHED -> {
+          if (favorited) {
+            snackbar(getString(R.string.StickerFavorites__favorites_limit_reached, StickerTables.MAX_FAVORITES), duration = Snackbar.LENGTH_SHORT)
+          }
+        }
+        StickerFavoriteRepository.SetFavoriteResult.FAILURE -> snackbar(R.string.StickerFavorites__unknown_error, duration = Snackbar.LENGTH_SHORT)
+      }
+    }
+  }
+
+  /** Moves favorited sticker to the top by refavoriting it. */
+  private fun moveFavoriteStickerToTop(sticker: KeyboardSticker) {
+    val packKey = sticker.packKey ?: return
+    viewLifecycleOwner.lifecycleScope.launch(SignalDispatchers.IO) {
+      StickerFavoriteRepository.setFavorite(sticker.packId, packKey, sticker.stickerId.toInt(), favorited = true)
+    }
+  }
+
+  private fun onMediaKeyboardAction(action: MediaKeyboardAction) {
+    when (action) {
+      is MediaKeyboardAction.EmojiSelected -> inputPanel.onEmojiSelected(action.emoji)
+
+      MediaKeyboardAction.Backspace -> inputPanel.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+
+      is MediaKeyboardAction.StickerSelected -> {
+        viewLifecycleOwner.lifecycleScope.launch {
+          stickerConfirmation.show(action.sticker, stickerReplyHeader(), action.isInFavorites)
+        }
+      }
+
+      is MediaKeyboardAction.StickerSendClicked -> sendKeyboardSticker(action.sticker)
+
+      is MediaKeyboardAction.GifSelected -> {
+        val image = mediaKeyboardRepository.gifs.getGiphyImage(action.gif.id)
+        if (image != null) {
+          container.hideInput()
+          giphyMp4ViewModel.saveToBlob(image)
+        }
+      }
+
+      MediaKeyboardAction.StickerManagementClicked -> {
+        StickerManagementScreen.show(this)
+        container.hideInput()
+      }
+
+      // A child of this fragment so the dialog's own listener lookups land back here.
+      MediaKeyboardAction.StickerSearchClicked -> {
+        container.onHostWindowShown()
+        StickerSearchDialogFragment.show(childFragmentManager)
+      }
+
+      is MediaKeyboardAction.ViewStickerPackClicked -> {
+        startActivity(StickerPackPreviewActivityV2.createIntent(StickerPackId(action.packId), StickerPackKey(action.packKey)))
+      }
+
+      // Sending a pack means sending its link, so it goes through the same forward sheet as a
+      // message. A child of this fragment, as with sticker search.
+      is MediaKeyboardAction.SendStickerPackClicked -> {
+        container.onHostWindowShown()
+        MultiselectForwardFragment.showBottomSheet(
+          supportFragmentManager = childFragmentManager,
+          multiselectForwardFragmentArgs = MultiselectForwardFragmentArgs(
+            multiShareArgs = listOf(
+              MultiShareArgs.Builder()
+                .withDraftText(StickerUrl.createShareLink(action.packId, action.packKey))
+                .build()
+            ),
+            title = R.string.StickerManagement_share_sheet_title
+          )
+        )
+      }
+
+      // The keyboard has already confirmed this with the user.
+      is MediaKeyboardAction.RemoveStickerPackConfirmed -> {
+        viewLifecycleOwner.lifecycleScope.launch {
+          StickerManagementRepository.uninstallStickerPacks(mapOf(StickerPackId(action.packId) to StickerPackKey(action.packKey)))
+        }
+      }
+
+      is MediaKeyboardAction.AddStickerToFavoritesClicked -> setStickerFavorite(action.sticker, favorited = true)
+
+      is MediaKeyboardAction.RemoveStickerFromFavoritesConfirmed -> setStickerFavorite(action.sticker, favorited = false)
+
+      is MediaKeyboardAction.MoveFavoriteToTopClicked -> moveFavoriteStickerToTop(action.sticker)
+
+      MediaKeyboardAction.EmptyFavoritesClicked -> {
+        snackbar(R.string.ConversationFragment__press_and_hold_a_sticker_to_add_to_favorites, duration = Snackbar.LENGTH_SHORT)
+      }
+
+      // A screen of its own rather than a window over this one, and picking a gif carries on into
+      // media send, so the keyboard has no reason to still be up on the way back.
+      MediaKeyboardAction.GifSearchClicked -> {
+        val recipientId = viewModel.recipientSnapshot?.id ?: return
+        container.hideInput()
+        conversationActivityResultContracts.launchGifSearch(recipientId, composeText.textTrimmed)
+      }
+
+      // Moves the input panel's toggle icon and persists the mode, so the keyboard opens on this tab
+      // next time.
+      is MediaKeyboardAction.TabSelected -> onKeyboardChanged(action.tab)
+    }
+  }
+
+  /** Turns a gif picked from the media keyboard into a blob the composer can attach. */
+  private lateinit var inlineVideoController: InlineVideoController
+
+  private val giphyMp4ViewModel: GiphyMp4ViewModel by activityViewModels()
+
+  private var gifProgressDialog: AlertDialog? = null
+
+  private fun dismissGifProgressDialog() {
+    gifProgressDialog?.dismiss()
+    gifProgressDialog = null
+  }
+
+  private val container: ChatInputController by lazy(LazyThreadSafetyMode.NONE) {
+    ChatInputController(requireContext(), mediaKeyboardController)
+  }
 
   private val inputPanel: InputPanel
     get() = binding.conversationInputPanel.root
@@ -631,6 +935,10 @@ class ConversationFragment :
   private val searchNav: ConversationSearchBottomBar
     get() = binding.conversationSearchBottomBar.root
 
+  private var lastPresentedTitleRecipient: Recipient? = null
+  private var isOptionsMenuInvalidationPending = false
+  private val actionModeTopBarStub: Stub<ActionModeTopBarView> by lazy { Stub(binding.actionModeTopBarStub) }
+
   // LIGHT-STYLE PASS: resting bottom bar (call/attach/compose) shown instead of
   // the stock always-visible text composer; see conversation_light_action_bar.xml.
   private val lightActionBar: View
@@ -642,19 +950,36 @@ class ConversationFragment :
     get() = binding.conversationComposeHeader.root
 
   private var isComposeModeActive = false
-
   private val actionModeTopBarView: ActionModeTopBarView
-    get() = binding.actionModeTopBar
+    get() = actionModeTopBarStub.get()
 
   private val scheduledMessagesStub: Stub<View> by lazy { Stub(binding.scheduledMessagesStub) }
 
-  private val reactionDelegate: ConversationReactionDelegate by lazy(LazyThreadSafetyMode.NONE) {
-    val conversationReactionStub = Stub<ConversationReactionOverlay>(binding.conversationReactionScrubberStub)
-    val delegate = ConversationReactionDelegate(conversationReactionStub)
-    delegate.setOnReactionSelectedListener(OnReactionsSelectedListener())
-
-    delegate
+  private val reactionOverlay: ChatReactionOverlayController by lazy(LazyThreadSafetyMode.NONE) {
+    ChatReactionOverlayController(
+      context = requireContext(),
+      hapticView = { chatHost },
+      menuAnchor = { reactionMenuAnchor },
+      onReactionSelected = { messageRecord, emoji ->
+        reactionOverlay.hide()
+        disposables += viewModel.updateReaction(messageRecord, emoji).subscribe()
+      },
+      onCustomReactionSelected = { messageRecord, hasAddedCustomEmoji ->
+        reactionOverlay.hide()
+        onCustomReactionSelected(messageRecord, hasAddedCustomEmoji)
+      },
+      onActionSelected = { action -> reactionActionListener?.onActionSelected(action) },
+      onStartHide = { focusedView -> reactionHideListener?.startHide(focusedView) ?: false },
+      onHidden = { reactionHideListener?.onHide() }
+    )
   }
+
+  /** Set for the life of one long press, so the overlay's callbacks reach that message. */
+  private var reactionActionListener: ReactionsToolbarListener? = null
+  private var reactionHideListener: ReactionOverlayHideListener? = null
+
+  private lateinit var reactionMenuAnchor: View
+  private lateinit var chatHost: ViewGroup
 
   private lateinit var voiceMessageRecordingDelegate: VoiceMessageRecordingDelegate
 
@@ -665,45 +990,166 @@ class ConversationFragment :
 
   override fun onAttach(context: Context) {
     super.onAttach(context)
-    chatRouter = context as MainNavigationChatDetailRouter
+    mainNavigationEventSink = context as MainNavigationEventSink
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     SignalLocalMetrics.ConversationOpen.start()
     registerForResults()
+
+    if (args.conversationScreenType.isInBubble) {
+      AppDependencies.messageNotifier.addActiveBubbleThread(ConversationId.forConversation(args.threadId))
+    }
+  }
+
+  override fun onDestroy() {
+    super.onDestroy()
+
+    if (args.conversationScreenType.isInBubble) {
+      AppDependencies.messageNotifier.removeActiveBubbleThread(ConversationId.forConversation(args.threadId))
+    }
+  }
+
+  override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+    conversationBackground = inflater.inflate(R.layout.v2_conversation_background, container, false)
+    conversationContent = if (args.conversationScreenType == ConversationScreenType.NORMAL) {
+      CachedInflater.from(requireContext()).inflate(R.layout.v2_conversation_fragment, container, false)
+    } else {
+      inflater.inflate(R.layout.v2_conversation_fragment, container, false)
+    }
+
+    // Read once here rather than in composition: it only matters when the keyboard's view model is
+    // first created, and it comes from disk.
+    val initialKeyboardTab = preferredKeyboardTab()
+
+    val composition = ComposeView(requireContext()).apply {
+      setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+      setContent {
+        SignalTheme {
+          ChatScreen(
+            controller = mediaKeyboardController,
+            onScaffoldAction = ::onKeyboardSheetAction,
+            mediaKeyboardRepository = mediaKeyboardRepository,
+            onMediaKeyboardAction = ::onMediaKeyboardAction,
+            mediaKeyboardTabs = mediaKeyboardTabs,
+            mediaKeyboardInitialTab = initialKeyboardTab,
+            minimumVisibleContentPx = minimumVisibleContentPx,
+            scrims = chatScrims,
+            isBubble = args.conversationScreenType == ConversationScreenType.BUBBLE,
+            conversationView = conversationContent,
+            overlayController = reactionOverlay,
+            stickerConfirmation = stickerConfirmation
+          )
+        }
+      }
+    }
+
+    // Not the ComposeView itself: showAsDropDown measures from an anchor's bottom and flips a popup
+    // that will not fit below it.
+    reactionMenuAnchor = Space(requireContext())
+
+    // Behind the composition rather than inside it: an AndroidView would put the wallpaper in
+    // Compose's hit path, and a second interop view there costs the conversation its
+    // ACTION_HOVER_EXIT. See stylus-hover-interop.md.
+    chatHost = FrameLayout(requireContext()).apply {
+      addView(conversationBackground)
+      addView(composition)
+      addView(reactionMenuAnchor, FrameLayout.LayoutParams(0, 0))
+    }
+
+    return chatHost
+  }
+
+  /**
+   * Where [target]'s row sits in the overlay's coordinate space. [Projection] walks the layout
+   * positions; translations are not part of that walk, so they are added here.
+   *
+   * The overlay is a composition, so there is nothing to project into. It reports where it starts
+   * instead, which is the only reliable measure of its padding: a bubble consumes the insets it is
+   * padded by, leaving it flush with the root.
+   */
+  private fun overlayOriginOf(target: InteractiveConversationElement, recycler: RecyclerView): PointF {
+    val projection = Projection.relativeToViewWithCommonRoot(target.root, chatHost, null)
+    val hostOrigin = IntArray(2).also { chatHost.getLocationInWindow(it) }
+    val overlayOrigin = reactionOverlay.originInWindow
+    val origin = PointF(
+      projection.x + target.root.translationX - (overlayOrigin.x - hostOrigin[0]),
+      projection.y + target.root.translationY + recycler.translationY - (overlayOrigin.y - hostOrigin[1])
+    )
+    projection.release()
+
+    return origin
+  }
+
+  private fun onKeyboardSheetAction(action: KeyboardSheetAction) {
+    when (action) {
+      is KeyboardSheetAction.SystemKeyboardVisibilityChanged -> {
+        // The toggle follows what is on screen: the system keyboard can cover one of ours, not just
+        // replace it.
+        inputPanel.setMediaKeyboardToggleOffersIme(!action.visible && container.isInputShowing)
+
+        // The open search field owns the keyboard, so it follows it in and out.
+        if (searchMenuItem?.isActionViewExpanded == true) {
+          val searchView = searchMenuItem?.actionView
+          if (action.visible && searchView?.hasFocus() == false) {
+            searchView.requestFocus()
+          } else if (!action.visible && searchView?.hasFocus() == true) {
+            searchView.clearFocus()
+          }
+        }
+
+        container.onKeyboardVisibilityChanged(action.visible)
+      }
+
+      is KeyboardSheetAction.SystemKeyboardHeightMeasured -> chatScreenViewModel.setKeyboardHeight(isLandscape(), action.heightPx)
+
+      is KeyboardSheetAction.KeyboardShown -> {
+        if (action.key == ChatKeyboards.Media) {
+          onShown()
+        } else {
+          stickerConfirmation.dismiss()
+        }
+      }
+
+      KeyboardSheetAction.KeyboardHidden -> {
+        stickerConfirmation.dismiss()
+        setNavBarBackgroundColor(viewModel.wallpaperSnapshot != null || viewModel.recipientSnapshot?.isReleaseNotes == true)
+        onHidden()
+        container.onInputHidden()
+      }
+
+      // Nothing hangs off these, but a scaffold has every reason to report them.
+      KeyboardSheetAction.SystemKeyboardAnimationEnded,
+      KeyboardSheetAction.DismissedByBack -> Unit
+    }
+  }
+
+  private fun isLandscape(): Boolean {
+    return resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
   }
 
   override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
     viewModel.resetBackPressedState()
     binding.toolbar.isBackInvokedCallbackEnabled = false
-    binding.root.setUseWindowTypes(args.conversationScreenType == ConversationScreenType.NORMAL && !resources.isSplitPane())
-    if (args.conversationScreenType == ConversationScreenType.BUBBLE) {
-      binding.root.setNavigationBarInsetOverride(0)
-      view.post {
-        if (isAdded && this@ConversationFragment.view != null) {
-          ViewCompat.requestApplyInsets(binding.root)
-          binding.root.requestLayout()
-        }
-      }
-    }
-
     disposables.bindTo(viewLifecycleOwner)
+    subscribeToEventsWhileResumed()
 
     if (requireActivity() is ConversationActivity) {
       FullscreenHelper(requireActivity()).showSystemUI()
     }
 
-    markReadHelper = MarkReadHelper(ConversationId.forConversation(args.threadId), requireContext(), viewLifecycleOwner, args.isIncognito)
+    markReadHelper = MarkReadHelper(ConversationId.forConversation(args.threadId), requireContext(), viewLifecycleOwner, args.isIncognito, ::isDisplayedByHost)
     markReadHelper.ignoreViewReveals()
 
-    attachmentManager = AttachmentManager(requireContext(), requireView(), AttachmentManagerListener())
+    attachmentManager = AttachmentManager(requireContext(), conversationContent, AttachmentManagerListener())
 
     initializeConversationThreadUi()
 
     val conversationToolbarOnScrollHelper = ConversationToolbarOnScrollHelper(
       requireActivity(),
-      binding.toolbarBackground,
+      listOf(binding.toolbarBackground),
+      { color -> chatScrims.statusBarColor = color },
       viewModel::wallpaperSnapshot,
       { viewModel.recipientSnapshot?.isReleaseNotes == true },
       viewLifecycleOwner,
@@ -728,8 +1174,6 @@ class ConversationFragment :
       )
       .addTo(disposables)
 
-    container.fragmentManager = childFragmentManager
-
     childFragmentManager.setFragmentResultListener(MemberLabelEducationSheet.RESULT_EDIT_MEMBER_LABEL, viewLifecycleOwner) { _, bundle ->
       val groupId = bundle.requireParcelableCompat(MemberLabelEducationSheet.KEY_GROUP_ID, GroupId.V2::class.java)
       startActivity(MemberLabelActivity.createIntent(requireContext(), groupId))
@@ -741,8 +1185,6 @@ class ConversationFragment :
     }
 
     initializeMediaKeyboard()
-
-    binding.conversationVideoContainer.setClipToOutline(true)
 
     SpoilerAnnotation.resetRevealedSpoilers()
 
@@ -760,7 +1202,11 @@ class ConversationFragment :
         }
         val uri = clip.getItemAt(0).uri
         if (uri != null) {
-          mediaListener.onMediaSelected(uri, mimeType)
+          if (UriUtil.isValidExternalUri(requireContext(), uri)) {
+            mediaListener.onMediaSelected(uri, mimeType)
+          } else {
+            Log.w(TAG, "Ignoring received content with a non-external URI.")
+          }
         }
       }
 
@@ -774,6 +1220,8 @@ class ConversationFragment :
     binding.toolbar.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, oldBottom ->
       // Bug: ConstraintLayout can provide a negative value for the toolbar causing RV layout problems
       if (bottom < 0) return@addOnLayoutChangeListener
+
+      inputPanel.setReservedTopSpace(bottom)
 
       // Bug: LinearLayoutManger can get stuck and not layout children under Compose's AndroidFragment if updated too quickly.
       val rv = binding.conversationItemRecycler
@@ -791,9 +1239,33 @@ class ConversationFragment :
       }
       applyToolbarPaddingRunnable = runnable
       rv.post(runnable)
+
+      updateMinimumVisibleContent()
+    }
+
+    inputPanel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+      updateMinimumVisibleContent()
     }
 
     binding.conversationItemRecycler.addItemDecoration(ChatColorsDrawable.ChatColorsItemDecoration)
+
+    giphyMp4ViewModel.saveResultEvents.observe(viewLifecycleOwner) { result ->
+      when (result) {
+        is GiphyMp4SaveResult.Success -> {
+          dismissGifProgressDialog()
+          onGifSelectSuccess(result.blobUri, result.width, result.height)
+        }
+
+        is GiphyMp4SaveResult.Error -> {
+          dismissGifProgressDialog()
+          toast(R.string.GiphyActivity_error_while_retrieving_full_resolution_gif, toastDuration = Toast.LENGTH_LONG)
+        }
+
+        else -> {
+          gifProgressDialog = SimpleProgressDialog.show(requireContext())
+        }
+      }
+    }
   }
 
   override fun onViewStateRestored(savedInstanceState: Bundle?) {
@@ -822,7 +1294,8 @@ class ConversationFragment :
   override fun onResume() {
     super.onResume()
 
-    EventBus.getDefault().register(this)
+    // Reselects which gifs play, since a gif whose tapped playback was dropped on pause may now autoplay.
+    binding.conversationItemRecycler.requestLayout()
 
     groupCallViewModel.peekGroupCall()
 
@@ -856,12 +1329,15 @@ class ConversationFragment :
   override fun onPause() {
     super.onPause()
 
+    adapter.playInlineContent(null)
+
     ConversationUtil.refreshRecipientShortcuts()
 
     if (!args.conversationScreenType.isInBubble) {
       AppDependencies.messageNotifier.clearVisibleThread(ConversationId.forConversation(args.threadId))
     } else {
       AppDependencies.messageNotifier.clearVisibleBubbleThread()
+      AppDependencies.messageNotifier.updateNotification(requireContext())
     }
 
     if (activity?.isFinishing == true) {
@@ -869,8 +1345,6 @@ class ConversationFragment :
     }
 
     inputPanel.onPause()
-
-    EventBus.getDefault().unregister(this)
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
@@ -878,13 +1352,21 @@ class ConversationFragment :
     inlineQueryController.onWindowSizeClassChanged(resources.getWindowSizeClass())
   }
 
+  private var lightKeyboardAttachedTo: android.widget.EditText? = null
+
   override fun onDestroyView() {
     viewModel.collapseAllEvents()
-    keyboardEvents?.let {
-      container.removeInputListener(it)
-      container.removeKeyboardStateListener(it)
-    }
-    keyboardEvents = null
+    // Fragment-scoped, so anything still waiting on a hide would outlive the binding.
+    container.clearPendingActions()
+    // The binding can already be gone here (the view lifecycle is destroyed), so use the saved reference, never composeText.
+    lightKeyboardAttachedTo?.let { LightKeyboardFragment.detach(it) }
+    lightKeyboardAttachedTo = null
+
+    dismissGifProgressDialog()
+
+    stickerConfirmation.clear()
+    inputPanelCollapseAnimator?.cancel()
+    inputPanelCollapseAnimator = null
 
     if (!requireActivity().isChangingConfigurations) {
       (requireActivity().supportFragmentManager.findFragmentByTag(MESSAGE_DETAILS_TAG) as? DialogFragment)?.dismissAllowingStateLoss()
@@ -902,10 +1384,6 @@ class ConversationFragment :
   }
 
   override fun startActivity(intent: Intent) {
-    if (intent.getStringArrayExtra(Browser.EXTRA_APPLICATION_ID) != null) {
-      intent.removeExtra(Browser.EXTRA_APPLICATION_ID)
-    }
-
     try {
       super.startActivity(intent)
     } catch (e: ActivityNotFoundException) {
@@ -915,6 +1393,14 @@ class ConversationFragment :
         toastDuration = Toast.LENGTH_LONG
       )
     }
+  }
+
+  private fun openLink(url: String) {
+    startActivity(
+      Intent(Intent.ACTION_VIEW, url.toUri())
+        .encourageNewBrowserTab()
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
   }
 
   //endregion
@@ -951,33 +1437,15 @@ class ConversationFragment :
   }
 
   override fun onReactWithAnyEmojiDialogDismissed() {
-    reactionDelegate.hide()
+    reactionOverlay.hide()
   }
 
   override fun onReactWithAnyEmojiSelected(emoji: String) {
-    reactionDelegate.hide()
+    reactionOverlay.hide()
   }
 
   override fun onReactionsDialogDismissed() {
     clearFocusedItem()
-  }
-
-  override fun openEmojiSearch() {
-    val fragment = childFragmentManager.findFragmentByTag(EMOJI_SEARCH_FRAGMENT_TAG)
-    if (fragment == null) {
-      childFragmentManager.commit {
-        add(R.id.emoji_search_container, EmojiSearchFragment(), EMOJI_SEARCH_FRAGMENT_TAG)
-      }
-    }
-  }
-
-  override fun closeEmojiSearch() {
-    val fragment = childFragmentManager.findFragmentByTag(EMOJI_SEARCH_FRAGMENT_TAG)
-    if (fragment != null) {
-      childFragmentManager.commit(allowStateLoss = true) {
-        remove(fragment)
-      }
-    }
   }
 
   override fun onEmojiSelected(emoji: String?) {
@@ -993,10 +1461,6 @@ class ConversationFragment :
     }
   }
 
-  override fun openStickerSearch() {
-    StickerSearchDialogFragment.show(childFragmentManager)
-  }
-
   override fun onStickerSelected(sticker: StickerRecord) {
     sendSticker(
       stickerRecord = sticker,
@@ -1004,21 +1468,20 @@ class ConversationFragment :
     )
   }
 
+  override fun onStickerSearchAction(action: MediaKeyboardAction) {
+    onMediaKeyboardAction(action)
+  }
+
+  override fun onStickerSearchDismissed() {
+    container.onHostWindowHidden()
+  }
+
   override fun onStickerManagementClicked() {
     StickerManagementScreen.show(this)
     container.hideInput()
   }
 
-  override fun isMms(): Boolean {
-    return false
-  }
-
-  override fun openGifSearch() {
-    val recipientId = viewModel.recipientSnapshot?.id ?: return
-    conversationActivityResultContracts.launchGifSearch(recipientId, composeText.textTrimmed)
-  }
-
-  override fun onGifSelectSuccess(blobUri: Uri, width: Int, height: Int) {
+  private fun onGifSelectSuccess(blobUri: Uri, width: Int, height: Int) {
     setMedia(
       uri = blobUri,
       mediaType = SlideFactory.MediaType.from(AppDependencies.blobs.getMimeType(blobUri))!!,
@@ -1028,17 +1491,16 @@ class ConversationFragment :
     )
   }
 
-  override fun onShown() {
-    inputPanel.mediaKeyboardListener.onShown()
+  private fun onShown() {
+    inputPanel.mediaKeyboardToggle.onShown()
   }
 
-  override fun onHidden() {
-    inputPanel.mediaKeyboardListener.onHidden()
-    closeEmojiSearch()
+  private fun onHidden() {
+    inputPanel.mediaKeyboardToggle.onHidden()
   }
 
-  override fun onKeyboardChanged(page: KeyboardPage) {
-    inputPanel.mediaKeyboardListener.onKeyboardChanged(page)
+  private fun onKeyboardChanged(tab: MediaKeyboardTab) {
+    inputPanel.mediaKeyboardToggle.onKeyboardChanged(tab)
   }
 
   override fun onScheduleSend(scheduledTime: Long) {
@@ -1099,20 +1561,11 @@ class ConversationFragment :
     val state = viewModel.backPressedState.value
 
     when {
-      state.isReactionDelegateShowing -> reactionDelegate.hide()
+      state.isReactionDelegateShowing -> reactionOverlay.hide()
 
       state.isSearchRequested -> searchMenuItem?.collapseActionView()
 
       state.isInActionMode -> finishActionMode()
-
-      state.isMediaKeyboardShowing -> {
-        if (container.isInputShowing) {
-          container.hideInput()
-        } else {
-          Log.d(TAG, "handleBackPressed() - media keyboard state was stale, clearing")
-          viewModel.setIsMediaKeyboardShowing(false)
-        }
-      }
 
       else -> {
         // State has changed since the back handler was enabled. Let the back press proceed
@@ -1150,13 +1603,15 @@ class ConversationFragment :
   }
 
   private fun isActionModeStarted(): Boolean {
-    return actionModeTopBarView.isVisible
+    return actionModeTopBarStub.resolved() && actionModeTopBarView.isVisible
   }
 
   private fun finishActionMode() {
     viewModel.setIsInActionMode(false)
 
-    actionModeTopBarView.isVisible = false
+    if (actionModeTopBarStub.resolved()) {
+      actionModeTopBarView.isVisible = false
+    }
 
     adapter.clearSelection()
     setBottomActionBarVisibility(false)
@@ -1185,33 +1640,25 @@ class ConversationFragment :
         conversationItemDecorations.setUnreadState(state.meta.unreadCount, state.meta.firstUnreadId)
         colorizer.onGroupMembershipChanged(state.meta.groupMemberAcis)
       }
-      // LIGHT-PERF PASS: this used to have a second `.observeOn(AndroidSchedulers.mainThread())`
-      // hop here just to run updateMessageRequestAcceptedState()/moveToStartPosition() before
-      // subscribing to items.data (which itself needs its own hop back to main, since it's fed
-      // by the paging controller's background executor). Measured on real hardware (LP3, via
-      // temporary System.currentTimeMillis() logging around each stage): each observeOn hop was
-      // separately costing 150-250ms of main-thread Looper queueing delay -- the LP3's OS
-      // launcher process sustains ~250% CPU continuously (confirmed via dumpsys cpuinfo), so any
-      // posted Runnable, including RxJava's thread-hop dispatch, has to wait its turn. Folding
-      // the one-time setup into the single remaining hop (gated on firstRender, same pattern
-      // already used below for the metrics/render-finish calls) halves the number of times this
-      // conversation-open path pays that queueing tax.
-      .flatMapObservable { state -> state.items.data.map { state to it } }
       .observeOn(AndroidSchedulers.mainThread())
-      .subscribeBy(onNext = { (state, items) ->
+      .doOnSuccess { state ->
+        updateMessageRequestAcceptedState(state.meta.messageRequestData.isMessageRequestAccepted)
+        moveToStartPosition(state.meta)
+      }
+      .flatMapObservable { it.items.data }
+      .observeOn(AndroidSchedulers.mainThread())
+      .subscribeBy(onNext = {
         if (firstRender) {
           SignalLocalMetrics.ConversationOpen.onDataPostedToMain()
-          updateMessageRequestAcceptedState(state.meta.messageRequestData.isMessageRequestAccepted)
-          moveToStartPosition(state.meta)
         }
 
-        adapter.submitList(items) {
+        adapter.submitList(it) {
           scrollToPositionDelegate.notifyListCommitted()
-          conversationItemDecorations.currentItems = items
+          conversationItemDecorations.currentItems = it
 
           if (firstRender) {
             firstRender = false
-            binding.conversationItemRecycler.doAfterNextLayout {
+            doAfterSettledLayout {
               SignalLocalMetrics.ConversationOpen.onRenderFinished()
               (context as? MainActivity)?.onFirstRender()
               doAfterFirstRender()
@@ -1228,12 +1675,44 @@ class ConversationFragment :
       })
   }
 
+  /**
+   * Runs [action] after the next layout that leaves the thread header where it belongs, relaying out if the header was
+   * placed from a stale scroll extent.
+   */
+  private fun doAfterSettledLayout(remainingRelayouts: Int = 2, action: () -> Unit) {
+    val recycler = binding.conversationItemRecycler
+    recycler.doAfterNextLayout {
+      if (remainingRelayouts > 0 && conversationHeaderPositionDecoration.isHeaderMarginStale(recycler)) {
+        doAfterSettledLayout(remainingRelayouts - 1, action)
+        recycler.invalidateItemDecorations()
+      } else {
+        action()
+      }
+    }
+  }
+
   private fun doAfterFirstRender() {
     Log.d(TAG, "doAfterFirstRender")
 
     if (!isAdded || view == null) {
       Log.w(TAG, "Bailing, fragment no longer added")
       return
+    }
+
+    if (args.conversationScreenType == ConversationScreenType.NORMAL) {
+      CachedInflater.from(requireContext()).apply {
+        cacheUntilLimit(R.layout.v2_conversation_fragment, chatHost, 1)
+        cacheUntilLimit(R.layout.v2_conversation_item_text_only_incoming, binding.conversationItemRecycler, 15)
+        cacheUntilLimit(R.layout.v2_conversation_item_text_only_outgoing, binding.conversationItemRecycler, 15)
+        cacheUntilLimit(R.layout.conversation_item_received_multimedia, binding.conversationItemRecycler, 6)
+        cacheUntilLimit(R.layout.conversation_item_sent_multimedia, binding.conversationItemRecycler, 6)
+        cacheUntilLimit(R.layout.conversation_item_received_thumbnail, binding.conversationItemRecycler, 4)
+        cacheUntilLimit(R.layout.conversation_item_sent_thumbnail, binding.conversationItemRecycler, 4)
+        cacheUntilLimit(R.layout.conversation_item_thumbnail_thumbnail_view_stub, binding.conversationItemRecycler, 8)
+        cacheUntilLimit(R.layout.conversation_item_received_audio, binding.conversationItemRecycler, 2)
+        cacheUntilLimit(R.layout.conversation_item_sent_audio, binding.conversationItemRecycler, 2)
+        cacheUntilLimit(R.layout.conversation_item_update, binding.conversationItemRecycler, 3)
+      }
     }
 
     activity?.supportStartPostponedEnterTransition()
@@ -1264,30 +1743,27 @@ class ConversationFragment :
 
     viewLifecycleOwner.lifecycle.addObserver(LastScrolledPositionUpdater(adapter, layoutManager, viewModel))
 
-    viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Default) {
-      var wasTerminated: Boolean? = null
-      viewModel
-        .groupRecordFlow
-        .collect { record ->
-          val isTerminated = record.isTerminated
-          if (wasTerminated == false && isTerminated) {
-            val terminatedByRecipientId = record.terminatedByRecipientId
-            if (terminatedByRecipientId == null || terminatedByRecipientId != Recipient.self().id) {
-              val context = context ?: return@collect
-              val adminName = terminatedByRecipientId?.let { Recipient.resolved(it).getDisplayName(context) }
-              withContext(Dispatchers.Main) {
-                TerminatedGroupBottomSheetDialog.show(childFragmentManager, adminName)
-              }
-            }
-          }
-          wasTerminated = isTerminated
-        }
+    collectFlowOnViewLifecycle(viewModel.groupTerminatedEvents, Lifecycle.State.RESUMED) { terminatorName ->
+      TerminatedGroupBottomSheetDialog.show(childFragmentManager, terminatorName)
     }
 
     disposables += viewModel.recipient
       .observeOn(AndroidSchedulers.mainThread())
       .distinctUntilChanged { r1, r2 -> r1 === r2 || r1.hasSameContent(r2) }
       .subscribeBy(onNext = this::onRecipientChanged)
+
+    collectFlowOnViewLifecycle(mainNavigationViewModel.conversationJumps.filter { it.threadId == args.threadId }) {
+      moveToPosition(it.position)
+    }
+
+    if (activity is MainActivity) {
+      collectFlowOnViewLifecycle(
+        mainNavigationViewModel.displayedConversationThreadId.filter { it == args.threadId },
+        Lifecycle.State.RESUMED
+      ) {
+        MarkReadHelper.getLatestTimestamp(adapter, layoutManager).ifPresent(markReadHelper::onViewsRevealed)
+      }
+    }
 
     disposables += viewModel.titleViewParticipants
       .map { createGroupSubtitleString(it) }
@@ -1323,6 +1799,15 @@ class ConversationFragment :
       filters += ByteLimitInputFilter(MessageUtil.MAX_TOTAL_BODY_SIZE_BYTES)
     }
 
+    // Molly Light: on a Light Phone III the message box uses Light's keyboard in place of the system one.
+    if (LightKeyboardSettings.isEnabled(requireContext())) {
+      container.lightKeyboardTarget = composeText
+      LightKeyboardFragment.attach(composeText) { container.hideInput() }
+      lightKeyboardAttachedTo = composeText
+      composeText.showSoftInputOnFocus = false
+      composeText.setTag(CoreUiR.id.light_keyboard_show, Runnable { container.showSoftkey(composeText) })
+    }
+
     sendButton.apply {
       setPopupContainer(binding.root)
       setOnClickListener(sendButtonListener)
@@ -1333,7 +1818,7 @@ class ConversationFragment :
     sendEditButton.setOnClickListener { handleSendEditMessage() }
 
     val attachListener = { _: View ->
-      container.toggleInput(AttachmentKeyboardFragmentCreator, composeText)
+      container.toggleInput(ChatKeyboards.Attachment, composeText)
     }
     binding.conversationInputPanel.attachButton.setOnClickListener(attachListener)
     binding.conversationInputPanel.inlineAttachmentButton.setOnClickListener(attachListener)
@@ -1386,11 +1871,6 @@ class ConversationFragment :
 
     dataObserver = DataObserver()
     adapter.registerAdapterDataObserver(dataObserver!!)
-
-    keyboardEvents = KeyboardEvents().also {
-      container.addInputListener(it)
-      container.addKeyboardStateListener(it)
-    }
 
     childFragmentManager.setFragmentResultListener(AttachmentKeyboardFragment.RESULT_KEY, viewLifecycleOwner, AttachmentKeyboardFragmentListener())
     motionEventRelay.setDrain(MotionEventRelayDrain(this))
@@ -1469,7 +1949,7 @@ class ConversationFragment :
       }
     }
 
-    if (TextSecurePreferences.getServiceOutage(context)) {
+    if (SignalStore.misc.serviceOutage) {
       AppDependencies.jobManager.add(ServiceOutageDetectionJob())
     }
 
@@ -1492,12 +1972,19 @@ class ConversationFragment :
 
     viewModel
       .inputReadyState
-      .take(1)
-      .flatMapMaybe { inputReadyState ->
-        draftViewModel.loadShareOrDraftData(shareDataTimestampViewModel.timestamp)
+      .firstElement()
+      .flatMap { inputReadyState ->
+        draftViewModel.loadShareOrDraftData()
           .map { inputReadyState to it }
       }
-      .subscribeBy { (inputReadyState, data) -> handleShareOrDraftData(inputReadyState, data) }
+      .subscribeBy(
+        onSuccess = { (inputReadyState, data) ->
+          if (!handleShareOrDraftData(inputReadyState, data)) {
+            findListener<MediaEditorHandoffListener>()?.onMediaEditorNotOpened()
+          }
+        },
+        onComplete = { findListener<MediaEditorHandoffListener>()?.onMediaEditorNotOpened() }
+      )
       .addTo(disposables)
 
     disposables.add(
@@ -1666,7 +2153,7 @@ class ConversationFragment :
     inputPanel.setHideForMessageRequestState(inputDisabled)
 
     if (inputDisabled && !isReleaseNotes) {
-      binding.navBar.setBackgroundColor(disabledInputView.color)
+      chatScrims.navigationBarColor = disabledInputView.color
     } else if (!inputDisabled) {
       disabledInputView.clear()
     }
@@ -1687,7 +2174,7 @@ class ConversationFragment :
 
     val navBarInset = ViewCompat.getRootWindowInsets(binding.root)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
     binding.conversationItemRecycler.updatePadding(bottom = ViewUtil.dpToPx(72) + navBarInset)
-    binding.navBar.setBackgroundColor(Color.TRANSPARENT)
+    chatScrims.navigationBarColor = Color.TRANSPARENT
 
     ConstraintSet().apply {
       clone(binding.root)
@@ -1718,7 +2205,7 @@ class ConversationFragment :
     val recipientId: RecipientId = viewModel.recipientSnapshot?.id ?: return
 
     if (mediaType == SlideFactory.MediaType.VCARD) {
-      conversationActivityResultContracts.launchContactShareEditor(uri, viewModel.recipientSnapshot!!.chatColors)
+      conversationActivityResultContracts.launchVCardShareEditor(uri, recipientId)
     } else {
       val mimeType = MediaUtil.getMimeType(requireContext(), uri) ?: mediaType.toFallbackMimeType()
       val media = Media(
@@ -1837,7 +2324,17 @@ class ConversationFragment :
 
   private fun invalidateOptionsMenu() {
     if (searchMenuItem?.isActionViewExpanded != true || !isSearchRequested) {
-      binding.toolbar.invalidateMenu()
+      if (isOptionsMenuInvalidationPending) {
+        return
+      }
+
+      isOptionsMenuInvalidationPending = true
+      binding.toolbar.post {
+        isOptionsMenuInvalidationPending = false
+        if (view != null) {
+          binding.toolbar.invalidateMenu()
+        }
+      }
     }
   }
 
@@ -1846,7 +2343,7 @@ class ConversationFragment :
       optionsMenuCallback = ConversationOptionsMenuCallback()
       menuProvider = ConversationOptionsMenu.Provider(optionsMenuCallback, disposables)
       binding.toolbar.addMenuProvider(menuProvider!!)
-      invalidateOptionsMenu()
+      binding.toolbar.invalidateMenu()
     }
 
     when (args.conversationScreenType) {
@@ -1869,16 +2366,10 @@ class ConversationFragment :
 
   private fun updateNavigationIconForNormal(isFullScreenPane: Boolean) {
     if (!resources.isSplitPane() || isFullScreenPane) {
-      // LIGHT-STYLE PASS: the Toolbar's built-in navigation icon scales and
-      // positions the drawable using its own internal logic (nav icons are
-      // measured/centered against an implicit slot size we don't control),
-      // which never quite lined up pixel-for-pixel with the compose
-      // header's back button no matter what inset was applied to the icon
-      // drawable itself -- attempts landed the position right but left the
-      // icon a hair smaller. A real ImageButton (toolbar_back_button) built
-      // to the exact same spec (56dp/12dp margin/12dp padding/fitCenter) as
-      // the compose header's back button sidesteps the Toolbar's internal
-      // sizing entirely, so it's pixel-identical by construction.
+      // LIGHT-STYLE PASS: a real ImageButton (toolbar_back_button) built to the exact same spec
+      // (56dp/12dp margin/12dp padding/fitCenter) as the compose header's back button, so it is
+      // pixel-identical by construction. The Toolbar's own navigation icon scales and positions
+      // the drawable with internal logic we do not control.
       binding.toolbar.navigationIcon = null
       binding.toolbarBackButton.visible = true
       binding.toolbarBackButton.setImageDrawable(
@@ -1892,15 +2383,12 @@ class ConversationFragment :
       )
       binding.toolbarBackButton.contentDescription = getString(R.string.ConversationFragment__content_description_back_button)
       binding.toolbarBackButton.setOnClickListener {
-        binding.root.hideKeyboard(composeText)
+        container.hideKeyboard(composeText)
         requireActivity().onBackPressedDispatcher.onBackPressed()
       }
-      // LIGHT-STYLE PASS: with no Toolbar-native navigation icon anymore,
-      // contentInsetStart (not the WithNavigation variant) governs the
-      // start inset. 76dp matches the compose header's back/send button
-      // footprint (56dp button + 12dp margin + 8dp title margin) on both
-      // sides, so the centered title lands on the exact same point in both
-      // screens.
+      // With no Toolbar-native navigation icon, contentInsetStart governs the start inset. 76dp
+      // matches the compose header's back/send button footprint on both sides, so the centered
+      // title lands on the same point in both screens.
       binding.toolbar.setContentInsetsRelative(
         76.dp,
         76.dp
@@ -1941,9 +2429,10 @@ class ConversationFragment :
   }
 
   private fun presentConversationTitle(recipient: Recipient?) {
-    if (recipient == null) {
+    if (recipient == null || recipient === lastPresentedTitleRecipient) {
       return
     }
+    lastPresentedTitleRecipient = recipient
 
     val titleView = binding.conversationTitleView.root
 
@@ -1963,7 +2452,9 @@ class ConversationFragment :
 
     if (recipient.isSystemContact) {
       titleView.setOnLongClickListener {
-        startActivity(Intent(Intent.ACTION_VIEW, recipient.contactUri))
+        viewLifecycleOwner.lifecycleScope.launch {
+          startActivity(Intent(Intent.ACTION_VIEW, SystemContactUris.resolve(requireContext(), recipient)))
+        }
         return@setOnLongClickListener true
       }
     }
@@ -1992,7 +2483,7 @@ class ConversationFragment :
     binding.toolbar.setActionItemTint(toolbarTint)
     binding.toolbar.navigationIcon?.setTint(toolbarTint)
 
-    binding.conversationWallpaper.visible = wallpaperEnabled
+    backgroundBinding.conversationWallpaper.visible = wallpaperEnabled
     binding.scrollToBottom.setWallpaperEnabled(wallpaperEnabled)
     binding.scrollToMention.setWallpaperEnabled(wallpaperEnabled)
     binding.conversationDisabledInput.setWallpaperEnabled(wallpaperEnabled)
@@ -2033,18 +2524,18 @@ class ConversationFragment :
     )
     val bitmap = DrawableUtil.toBitmap(tinted, tinted.intrinsicWidth, tinted.intrinsicHeight)
 
-    binding.conversationWallpaper.scaleType = ImageView.ScaleType.MATRIX
-    binding.conversationWallpaper.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.release_notes_background))
-    binding.conversationWallpaper.setImageDrawable(RotatedTiledDrawable(bitmap, -45f))
-    binding.conversationWallpaperDim.visible = false
+    backgroundBinding.conversationWallpaper.scaleType = ImageView.ScaleType.MATRIX
+    backgroundBinding.conversationWallpaper.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.release_notes_background))
+    backgroundBinding.conversationWallpaper.setImageDrawable(RotatedTiledDrawable(bitmap, -45f))
+    backgroundBinding.conversationWallpaperDim.visible = false
   }
 
   private fun applyChatWallpaper(chatWallpaper: ChatWallpaper?) {
     if (chatWallpaper != null) {
-      chatWallpaper.loadInto(binding.conversationWallpaper)
-      ChatWallpaperDimLevelUtil.applyDimLevelForNightMode(binding.conversationWallpaperDim, chatWallpaper)
+      chatWallpaper.loadInto(backgroundBinding.conversationWallpaper)
+      ChatWallpaperDimLevelUtil.applyDimLevelForNightMode(backgroundBinding.conversationWallpaperDim, chatWallpaper)
     } else {
-      binding.conversationWallpaperDim.visible = false
+      backgroundBinding.conversationWallpaperDim.visible = false
     }
   }
 
@@ -2055,11 +2546,18 @@ class ConversationFragment :
       MaterialR.attr.colorSurface
     }
 
-    binding.navBar.setBackgroundColor(ThemeUtil.getThemedColor(requireContext(), navColor))
+    chatScrims.navigationBarColor = ThemeUtil.getThemedColor(requireContext(), navColor)
+    chatScrims.attachmentKeyboardColor = ComposeColor(
+      ThemeUtil.getThemedColor(
+        requireContext(),
+        if (hasWallpaper) R.color.wallpaper_compose_background else R.attr.signal_background_primary
+      )
+    )
   }
 
   private fun presentChatColors(chatColors: ChatColors) {
     recyclerViewColorizer.setChatColors(chatColors)
+    stickerConfirmation.sendColor = ComposeColor(chatColors.asSingleColor())
     binding.scrollToMention.setUnreadCountBackgroundTint(chatColors.asSingleColor())
     binding.scrollToBottom.setUnreadCountBackgroundTint(chatColors.asSingleColor())
     binding.conversationInputPanel.buttonToggle.background.apply {
@@ -2239,16 +2737,17 @@ class ConversationFragment :
     }
   }
 
-  private fun handleShareOrDraftData(inputReadyState: InputReadyState, data: ShareOrDraftData) {
-    shareDataTimestampViewModel.setTimestampFromConversationArgs(args)
-
+  /**
+   * @return whether [data] was handed off to an editor.
+   */
+  private fun handleShareOrDraftData(inputReadyState: InputReadyState, data: ShareOrDraftData): Boolean {
     if (inputReadyState.isAnnouncementGroup == true && inputReadyState.isAdmin == false) {
       Toast.makeText(requireContext(), R.string.MultiselectForwardFragment__only_admins_can_send_messages_to_this_group, Toast.LENGTH_SHORT).show()
       draftViewModel.clearDraft()
-      return
+      return false
     } else if (inputReadyState.shouldClearDraft()) {
       draftViewModel.clearDraft()
-      return
+      return false
     }
 
     when (data) {
@@ -2279,10 +2778,12 @@ class ConversationFragment :
       }
 
       is ShareOrDraftData.StartSendMedia -> {
-        val recipientId = viewModel.recipientSnapshot?.id ?: return
+        val recipientId = viewModel.recipientSnapshot?.id ?: return false
         conversationActivityResultContracts.launchMediaEditor(data.mediaList, recipientId, data.text)
       }
     }
+
+    return data is ShareOrDraftData.SetMedia || data is ShareOrDraftData.StartSendMedia
   }
 
   private fun handleScheduledMessagesCountChange(count: Int) {
@@ -2382,7 +2883,7 @@ class ConversationFragment :
     binding.conversationItemRecycler.addItemDecoration(multiselectItemDecoration)
     viewLifecycleOwner.lifecycle.addObserver(multiselectItemDecoration)
 
-    giphyMp4ProjectionRecycler = initializeGiphyMp4()
+    inlineVideoController = InlineVideoController.attachForConversation(binding.conversationItemRecycler, viewLifecycleOwner)
 
     val layoutTransitionListener = BubbleLayoutTransitionListener(binding.conversationItemRecycler)
     viewLifecycleOwner.lifecycle.addObserver(layoutTransitionListener)
@@ -2408,24 +2909,6 @@ class ConversationFragment :
 
     conversationItemDecorations = ConversationItemDecorations(hasWallpaper = args.hasWallpaper)
     binding.conversationItemRecycler.addItemDecoration(conversationItemDecorations, 0)
-  }
-
-  private fun initializeGiphyMp4(): GiphyMp4ProjectionRecycler {
-    val maxPlayback = GiphyMp4PlaybackPolicy.maxSimultaneousPlaybackInConversation()
-    val holders = GiphyMp4ProjectionPlayerHolder.injectVideoViews(
-      requireContext(),
-      viewLifecycleOwner.lifecycle,
-      binding.conversationVideoContainer,
-      maxPlayback
-    )
-
-    val callback = GiphyMp4ProjectionRecycler(holders)
-    GiphyMp4PlaybackController.attach(binding.conversationItemRecycler, callback, maxPlayback)
-    binding.conversationItemRecycler.addItemDecoration(
-      GiphyMp4ItemDecoration(callback),
-      0
-    )
-    return callback
   }
 
   private fun initializeSearch() {
@@ -2471,23 +2954,20 @@ class ConversationFragment :
       .addTo(disposables)
   }
 
-  private fun initializeMediaKeyboard() {
-    val keyboardMode: TextSecurePreferences.MediaKeyboardMode = TextSecurePreferences.getMediaKeyboardMode(requireContext())
-
-    keyboardPagerViewModel.resetPages()
-    // LIGHT-STYLE PASS: no emoji/sticker keyboard toggle icon in the
-    // full-screen compose surface -- keep the compose header's back/send
-    // arrows as the only chrome.
-    inputPanel.showMediaKeyboardToggle(false)
-
-    val keyboardPage = when (keyboardMode) {
-      TextSecurePreferences.MediaKeyboardMode.EMOJI -> KeyboardPage.EMOJI
-      TextSecurePreferences.MediaKeyboardMode.STICKER -> KeyboardPage.STICKER
-      TextSecurePreferences.MediaKeyboardMode.GIF -> if (RemoteConfig.gifSearchAvailable) KeyboardPage.GIF else KeyboardPage.STICKER
+  /** Which keyboard the toggle should offer, from the mode remembered across runs. */
+  private fun preferredKeyboardTab(): MediaKeyboardTab {
+    return when (SignalStore.settings.mediaKeyboardMode) {
+      MediaKeyboardMode.EMOJI -> MediaKeyboardTab.EMOJI
+      MediaKeyboardMode.STICKER -> MediaKeyboardTab.STICKER
+      MediaKeyboardMode.GIF -> if (RemoteConfig.gifSearchAvailable) MediaKeyboardTab.GIF else MediaKeyboardTab.STICKER
     }
+  }
 
-    inputPanel.setMediaKeyboardToggleMode(keyboardPage)
-    keyboardPagerViewModel.switchToPage(keyboardPage)
+  private fun initializeMediaKeyboard() {
+    // LIGHT-STYLE PASS: no emoji/sticker keyboard toggle icon in the full-screen compose surface,
+    // so the compose header's back/send arrows are the only chrome.
+    inputPanel.showMediaKeyboardToggle(false)
+    inputPanel.setMediaKeyboardToggleMode(preferredKeyboardTab())
   }
 
   private fun initializeStickerSuggestions() {
@@ -2504,6 +2984,14 @@ class ConversationFragment :
       linkPreviewViewModel.onUserCancel()
     }
   }
+
+  /**
+   * True from the moment a recording is pressed until its session finishes writing out, which outlasts the recorder
+   * itself: the draft is snapshotted once per second while recording, so the draft can be non-null while the panel
+   * still needs to present as "recording" rather than "reviewing a voice draft".
+   */
+  private val isVoiceRecordingInFlight: Boolean
+    get() = inputPanel.isRecordingInProgress || (this::voiceMessageRecordingDelegate.isInitialized && voiceMessageRecordingDelegate.hasActiveSession())
 
   private fun updateToggleButtonState() {
     val buttonToggle: AnimatingToggle = binding.conversationInputPanel.buttonToggle
@@ -2523,7 +3011,7 @@ class ConversationFragment :
         inlineAttachment.hide(false)
       }
 
-      draftViewModel.voiceNoteDraft != null -> {
+      draftViewModel.voiceNoteDraft != null && !isVoiceRecordingInFlight -> {
         buttonToggle.display(sendButton)
         quickAttachment.hide(true)
         inlineAttachment.hide(true)
@@ -2547,14 +3035,11 @@ class ConversationFragment :
       }
     }
 
-    // LIGHT-STYLE PASS: the inline camera/mic/attach/send cluster is replaced
-    // by the resting bottom bar and the compose-mode header's send arrow --
-    // force it hidden regardless of what the state machine above requested.
-    // clearAnimation() is required, not just the visibility override: show()/hide()
-    // above start a legacy View.Animation, and a view with an active attached
-    // Animation can still get drawn by its parent for the animation's duration even
-    // after setVisibility(GONE) -- that's what caused the brief mic/camera flash
-    // when text transitioned back to empty (e.g. backspacing the last character).
+    // LIGHT-STYLE PASS: the inline camera/mic/attach/send cluster is replaced by the resting bottom
+    // bar and the compose-mode header's send arrow, so force it hidden whatever the state machine
+    // above asked for. clearAnimation() is needed as well as the visibility override: show()/hide()
+    // start a legacy View.Animation, and a view with an attached Animation can still be drawn for
+    // its duration after setVisibility(GONE), which flashed the mic/camera when text went empty.
     buttonToggle.clearAnimation()
     quickAttachment.clearAnimation()
     inlineAttachment.clearAnimation()
@@ -2578,11 +3063,7 @@ class ConversationFragment :
         ?: MediaUtil.IMAGE_WEBP
     )
 
-    val quote = if (SignalStore.labs.stickerReplies) {
-      inputPanel.quote.orNull()
-    } else {
-      null
-    }
+    val quote = inputPanel.quote.orNull()
 
     sendMessageWithoutComposeInput(slide = slide, quote = quote, clearCompose = clearCompose)
 
@@ -2635,20 +3116,12 @@ class ConversationFragment :
     slideDeck: SlideDeck? = if (attachmentManager.isAttachmentPresent) attachmentManager.buildSlideDeck() else null,
     contacts: List<Contact> = emptyList(),
     clearCompose: Boolean = true,
-    linkPreviews: List<LinkPreview> = linkPreviewViewModel.onSend(),
+    linkPreviews: List<LinkPreview>? = null,
     preUploadResults: List<MessageSender.PreUploadResult> = emptyList(),
     bypassPreSendSafetyNumberCheck: Boolean = false,
     isViewOnce: Boolean = false,
     afterSendComplete: () -> Unit = {}
   ) {
-    val threadRecipient = viewModel.recipientSnapshot
-
-    if (threadRecipient == null) {
-      Log.w(TAG, "Unable to send due to invalid thread recipient")
-      toast(R.string.ConversationActivity_recipient_is_not_a_valid_sms_or_email_address_exclamation, Toast.LENGTH_LONG)
-      return
-    }
-
     if (scheduledDate != -1L && ReenableScheduledMessagesDialogFragment.showIfNeeded(requireContext(), childFragmentManager, null, scheduledDate)) {
       return
     }
@@ -2687,7 +3160,6 @@ class ConversationFragment :
 
     val send: Completable = viewModel.sendMessage(
       metricId = metricId,
-      threadRecipient = threadRecipient,
       body = body,
       slideDeck = slideDeck,
       scheduledDate = scheduledDate,
@@ -2696,13 +3168,17 @@ class ConversationFragment :
       mentions = mentions,
       bodyRanges = bodyRanges,
       contacts = contacts,
-      linkPreviews = linkPreviews,
+      linkPreviews = linkPreviews ?: linkPreviewViewModel.onSend(),
       preUploadResults = preUploadResults,
       isViewOnce = isViewOnce
     )
 
     disposables += send
       .doOnSubscribe {
+        if (mediaKeyboardController.isExpanded) {
+          mediaKeyboardController.collapse()
+        }
+
         if (clearCompose) {
           AppDependencies.typingStatusSender.onTypingStopped(args.threadId)
           composeTextEventsListener?.typingStatusEnabled = false
@@ -2751,6 +3227,28 @@ class ConversationFragment :
       .show(childFragmentManager)
   }
 
+  private fun addSharedContactToGroup(contact: Contact, groupRecipient: Recipient) {
+    val progressDialog = SimpleProgressDialog.showDelayed(requireContext())
+
+    disposables += viewModel
+      .addSharedContactToGroup(contact, groupRecipient)
+      .doFinally { progressDialog.dismiss() }
+      .subscribeBy { result ->
+        when (result) {
+          is GroupAddMembersResult.Success -> {
+            if (result.newMembersInvited.isNotEmpty()) {
+              MaterialAlertDialogBuilder(requireContext())
+                .setMessage(getString(R.string.GroupManagement_invite_single_user, ContactUtil.getDisplayName(contact)))
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            }
+          }
+
+          is GroupAddMembersResult.Failure -> toast(GroupErrors.getUserDisplayMessage(result.reason))
+        }
+      }
+  }
+
   private fun toast(@StringRes toastTextId: Int, toastDuration: Int = Toast.LENGTH_SHORT) {
     ThreadUtil.runOnMain {
       if (context != null) {
@@ -2769,18 +3267,16 @@ class ConversationFragment :
     Snackbar.make(anchor, text, duration).show()
   }
 
+  private fun snackbar(
+    text: CharSequence,
+    anchor: View = binding.conversationItemRecycler,
+    @Duration duration: Int = Snackbar.LENGTH_LONG
+  ) {
+    Snackbar.make(anchor, text, duration).show()
+  }
+
   private fun maybeShowSwipeToReplyTooltip() {
-    if (!TextSecurePreferences.hasSeenSwipeToReplyTooltip(requireContext())) {
-      val tooltipText = if (ViewUtil.isLtr(requireContext())) {
-        R.string.ConversationFragment_you_can_swipe_to_the_right_reply
-      } else {
-        R.string.ConversationFragment_you_can_swipe_to_the_left_reply
-      }
-
-      snackbar(tooltipText)
-
-      TextSecurePreferences.setHasSeenSwipeToReplyTooltip(requireContext(), true)
-    }
+    // MOLLY: No-op
   }
 
   private fun calculateSelectedItemCount(): String {
@@ -2818,7 +3314,7 @@ class ConversationFragment :
 
     if (menuState.shouldShowReplyAction()) {
       items.add(
-        ActionItem(R.drawable.symbol_reply_24, resources.getString(R.string.conversation_selection__menu_reply)) {
+        ActionItem(CoreUiR.drawable.symbol_reply_24, resources.getString(R.string.conversation_selection__menu_reply)) {
           maybeShowSwipeToReplyTooltip()
           handleReplyToMessage(getSelectedConversationMessage())
           finishActionMode()
@@ -2958,13 +3454,17 @@ class ConversationFragment :
 
   private fun handleReaction(
     conversationMessage: ConversationMessage,
-    onActionSelectedListener: OnActionSelectedListener,
-    selectedConversationModel: SelectedConversationModel,
-    onHideListener: OnHideListener
+    snapshot: ReactionOverlaySnapshot,
+    focusedView: View?
   ) {
-    reactionDelegate.setOnActionSelectedListener(onActionSelectedListener)
-    reactionDelegate.setOnHideListener(onHideListener)
-    reactionDelegate.show(requireActivity(), viewModel.recipientSnapshot!!, conversationMessage, conversationGroupViewModel.isNonAdminInAnnouncementGroup(), selectedConversationModel, conversationGroupViewModel.canEditGroupInfo())
+    reactionOverlay.show(
+      conversationRecipient = viewModel.recipientSnapshot!!,
+      conversationMessage = conversationMessage,
+      snapshot = snapshot,
+      isNonAdminInAnnouncementGroup = conversationGroupViewModel.isNonAdminInAnnouncementGroup(),
+      canEditGroupInfo = conversationGroupViewModel.canEditGroupInfo(),
+      focusedView = focusedView
+    )
     viewModel.setIsReactionDelegateShowing(true)
     composeText.clearFocus()
   }
@@ -2987,7 +3487,10 @@ class ConversationFragment :
         messageRequestViewModel
           .onReportSpam()
           .doOnSubscribe { disabledInput.showBusy() }
-          .doOnTerminate { disabledInput.hideBusy() }
+          .doOnTerminate {
+            disabledInput.hideBusy()
+            viewModel.refreshInputReadyState()
+          }
           .subscribeBy {
             Log.d(TAG, "report spam complete")
             toast(R.string.ConversationFragment_reported_as_spam)
@@ -3001,7 +3504,10 @@ class ConversationFragment :
           messageRequestViewModel
             .onBlockAndReportSpam()
             .doOnSubscribe { disabledInput.showBusy() }
-            .doOnTerminate { disabledInput.hideBusy() }
+            .doOnTerminate {
+              disabledInput.hideBusy()
+              viewModel.refreshInputReadyState()
+            }
             .subscribeBy { result ->
               when (result) {
                 is Result.Success -> {
@@ -3072,7 +3578,7 @@ class ConversationFragment :
     ConversationDialogs.displayDeleteDialog(requireContext(), recipient) {
       messageRequestViewModel
         .onDelete()
-        .doAfterSuccess { chatRouter.exitDetailLocation() }
+        .doAfterSuccess { mainNavigationEventSink.onEvent(MainNavigationEvents.ExitDetail) }
         .subscribeWithShowProgress("delete message request")
     }
   }
@@ -3080,7 +3586,10 @@ class ConversationFragment :
   private fun Single<Result<Unit, GroupChangeFailureReason>>.subscribeWithShowProgress(logMessage: String): Disposable {
     val disabledInput = binding.conversationDisabledInput
     return doOnSubscribe { disabledInput.showBusy() }
-      .doOnTerminate { disabledInput.hideBusy() }
+      .doOnTerminate {
+        disabledInput.hideBusy()
+        viewModel.refreshInputReadyState()
+      }
       .subscribeBy { result ->
         when (result) {
           is Result.Success -> Log.d(TAG, "$logMessage complete")
@@ -3115,16 +3624,26 @@ class ConversationFragment :
     val (slideDeck, body) = viewModel.getSlideDeckAndBodyForReply(requireContext(), conversationMessage)
     val author = conversationMessage.messageRecord.fromRecipient
 
-    inputPanel.setQuote(
-      Glide.with(this),
-      conversationMessage.messageRecord.dateSent,
-      author,
-      body,
-      slideDeck,
-      conversationMessage.messageRecord.getRecordQuoteType()
-    )
+    val setQuoteAndFocus = {
+      inputPanel.setQuote(
+        Glide.with(this),
+        conversationMessage.messageRecord.dateSent,
+        author,
+        body,
+        slideDeck,
+        conversationMessage.messageRecord.getRecordQuoteType()
+      )
 
-    enterComposeMode()
+      enterComposeMode()
+    }
+
+    if (stickerConfirmation.isShowing) {
+      dismissStickerConfirmationImmediately()
+      // The collapsed panel has to lay out again first, or the quote measures short and the zero-sized field can't take focus.
+      inputPanel.doOnNextLayout { setQuoteAndFocus() }
+    } else {
+      setQuoteAndFocus()
+    }
   }
 
   private fun handleEditMessage(conversationMessage: ConversationMessage) {
@@ -3149,33 +3668,24 @@ class ConversationFragment :
   }
 
   /**
-   * LIGHT-STYLE PASS: enters the full-screen compose surface (pencil icon, or
-   * Reply/Edit on a message) -- hides the resting bottom bar and toolbar,
-   * shows a full-screen scrim plus [InputPanel] (at its normal compact size)
-   * and swaps in [composeHeader]. The scrim (not the message list itself)
-   * covers the conversation: toggling the RecyclerView's own visibility
-   * races a Compose-side "first render" gate in the ChatsNavigation host and
-   * leaves the whole screen painted black until some unrelated layout pass
-   * fixes it, and a runtime ConstraintSet resize of InputPanel to fill that
-   * space directly didn't take visible effect despite the mutated
-   * LayoutParams reading back correctly -- both dead ends, so a plain
-   * match_parent scrim (mirroring the already-working reactions_shade
-   * pattern) does the covering instead.
+   * LIGHT-STYLE PASS: enters the full-screen compose surface (pencil icon, or Reply/Edit on a
+   * message). Hides the resting bottom bar and toolbar, shows a full-screen scrim plus
+   * [InputPanel] (at its normal compact size) and swaps in [composeHeader]. The scrim, not the
+   * message list itself, covers the conversation: toggling the RecyclerView's own visibility races
+   * a Compose-side "first render" gate and leaves the screen painted black, and a runtime
+   * ConstraintSet resize of InputPanel did not take visible effect, so a plain match_parent scrim
+   * does the covering instead.
    */
   private fun enterComposeMode() {
     if (isComposeModeActive) {
       composeText.requestFocus()
-      ViewUtil.focusAndShowKeyboard(composeText)
+      container.showSoftkey(composeText)
       return
     }
     isComposeModeActive = true
 
-    // LIGHT-STYLE PASS: captured before the toolbar is hidden below --
-    // getLocationOnScreen() on a just-hidden (GONE) or just-shown
-    // (previously-GONE, not yet laid out) view returns stale/zero
-    // coordinates, so both measurements have to happen while the toolbar is
-    // still in its normal, already-laid-out state. See the content-zone
-    // matching block further down for why this is needed at all.
+    // Captured before the toolbar is hidden below: getLocationOnScreen() on a just-hidden (GONE)
+    // or just-shown (not yet laid out) view returns stale or zero coordinates.
     val toolbarLocation = IntArray(2)
     binding.toolbar.getLocationOnScreen(toolbarLocation)
     val toolbarWidth = binding.toolbar.width
@@ -3192,27 +3702,17 @@ class ConversationFragment :
     inputPanel.visible = true
     composeHeader.visible = true
 
-    // LIGHT-STYLE PASS: InputPanel.setWallpaperEnabled() unconditionally
-    // re-applies a pill-shaped background drawable to compose_bubble, which
-    // would override the @null default set in conversation_input_panel.xml
-    // for the bare-cursor look -- strip it again every time compose mode opens.
+    // InputPanel.setWallpaperEnabled() unconditionally re-applies a pill-shaped background to
+    // compose_bubble, which would override the @null default for the bare-cursor look.
     binding.conversationInputPanel.composeBubble.background = null
 
-    // LIGHT-STYLE PASS: reuse the toolbar's already-rendered title text
-    // (rather than re-deriving it from recipientSnapshot) so compose mode
-    // shows the exact same content -- e.g. "Note to Self". The verified
-    // checkmark badge isn't part of the text at all -- ConversationTitleView
-    // attaches it as a compound drawable (setCompoundDrawablesRelative) --
-    // so it has to be copied separately, or the name text ends up sitting
-    // off-center in the toolbar (shifted to make room for the icon) while
-    // compose's badge-free text centers dead-on, producing a visible shift
-    // when switching between the two.
+    // Reuse the toolbar's already-rendered title text so compose mode shows the exact same content
+    // (e.g. "Note to Self"). The verified badge is a compound drawable on the title, so it is
+    // copied separately, or the name would sit off-center relative to the toolbar's.
     val toolbarTitle = binding.conversationTitleView.title
     binding.conversationComposeHeader.composeHeaderTitle.text = toolbarTitle.text
-    // constantState.newDrawable() gets an independent copy rather than the
-    // same instance the toolbar is using -- setCompoundDrawablesRelative
-    // mutates the drawable's bounds, and two views sharing one Drawable
-    // instance would fight over those bounds.
+    // constantState.newDrawable() gives an independent copy: two views sharing one Drawable would
+    // fight over its bounds.
     binding.conversationComposeHeader.composeHeaderTitle.setCompoundDrawablesRelativeWithIntrinsicBounds(
       toolbarTitle.compoundDrawablesRelative[0]?.constantState?.newDrawable(resources),
       null,
@@ -3221,19 +3721,8 @@ class ConversationFragment :
     )
     binding.conversationComposeHeader.composeHeaderTitle.compoundDrawablePadding = toolbarTitle.compoundDrawablePadding
 
-    // LIGHT-STYLE PASS: the toolbar's available content width varies per
-    // conversation -- a 1:1 chat's menu (video call + overflow) reserves
-    // more space than Note to Self's (overflow only), so a fixed assumed
-    // inset on the compose header only lined up for whichever conversation
-    // it was tuned against. Matching compose's title to the toolbar's actual
-    // measured content zone makes this correct for every conversation,
-    // regardless of which menu items happen to be showing. compose_header
-    // and the toolbar both span the exact same horizontal region (both
-    // constrained to parent_start_guideline/parent_end_guideline in
-    // v2_conversation_fragment.xml), so the toolbar's own bounds double as
-    // compose_header_title's parent frame -- no need to also measure
-    // compose_header itself, which would be unreliable here anyway since
-    // it's only just been made visible for the first time above.
+    // The toolbar's content width varies per conversation (a 1:1 chat's menu reserves more space
+    // than Note to Self's), so match compose's title to the toolbar's measured content zone.
     if (toolbarContentZoneWidth > 0 && toolbarWidth > 0) {
       val marginStartPx = zoneLocation[0] - toolbarLocation[0]
       val marginEndPx = (toolbarLocation[0] + toolbarWidth) - (zoneLocation[0] + toolbarContentZoneWidth)
@@ -3250,7 +3739,7 @@ class ConversationFragment :
 
     binding.root.doOnNextLayout {
       composeText.requestFocus()
-      ViewUtil.focusAndShowKeyboard(composeText)
+      container.showSoftkey(composeText)
     }
   }
 
@@ -3267,7 +3756,7 @@ class ConversationFragment :
     inputPanel.clearQuote()
     composeText.setText("")
 
-    binding.root.hideKeyboard(composeText)
+    container.hideAll(composeText)
 
     composeHeader.visible = false
     inputPanel.visible = false
@@ -3310,6 +3799,13 @@ class ConversationFragment :
     startActionMode()
   }
 
+  private fun handleViewStickerPack(conversationMessage: ConversationMessage) {
+    val record: MmsMessageRecord = conversationMessage.messageRecord as? MmsMessageRecord ?: return
+    val stickerLocator = record.slideDeck.stickerSlide?.asAttachment()?.stickerLocator ?: return
+
+    startActivity(StickerPackPreviewActivityV2.createIntent(StickerPackId(stickerLocator.packId), StickerPackKey(stickerLocator.packKey)))
+  }
+
   private fun showPaymentTombstoneLearnMoreDialog() {
     val dialogBuilder = MaterialAlertDialogBuilder(requireContext())
     dialogBuilder
@@ -3335,19 +3831,11 @@ class ConversationFragment :
 
   private fun handleDisplayDetails(conversationMessage: ConversationMessage) {
     val recipientSnapshot = viewModel.recipientSnapshot ?: return
-    chatRouter.goToChatDetail(MainNavigationDetailLocation.Chats.MessageDetails(recipientSnapshot.id, MessageId(conversationMessage.messageRecord.id)))
+    val messageDetails = MainDetailRoute.Chats.MessageDetails(recipientSnapshot.id, MessageId(conversationMessage.messageRecord.id))
+    mainNavigationEventSink.onEvent(MainNavigationEvents.GoToDetail(messageDetails))
   }
 
   private fun handleDeleteMessages(messageParts: Set<MultiselectPart>) {
-    if (DeleteSyncEducationDialog.shouldShow()) {
-      DeleteSyncEducationDialog
-        .show(childFragmentManager)
-        .subscribe { handleDeleteMessages(messageParts) }
-        .addTo(disposables)
-
-      return
-    }
-
     val records = messageParts.map(MultiselectPart::getMessageRecord).toSet()
 
     disposables += DeleteDialog.show(
@@ -3357,13 +3845,46 @@ class ConversationFragment :
       message = requireContext().resources.getQuantityString(R.plurals.ConversationFragment_delete_selected_body, records.size, records.size),
       isAdmin = conversationGroupViewModel.isAdmin()
     ).observeOn(AndroidSchedulers.mainThread())
-      .subscribe { (deleted: Boolean, _: Boolean) ->
-        if (!deleted) return@subscribe
+      .subscribe { result ->
+        if (result == DeleteDialog.DeleteResult.Cancelled) return@subscribe
         val editMessageId = inputPanel.editMessageId?.id
         if (editMessageId != null && records.any { it.id == editMessageId }) {
           inputPanel.exitEditMessageMode()
         }
+
+        if (result is DeleteDialog.DeleteResult.DeletedForMe) {
+          maybeShowDeletedForMeSnackbar(records)
+        }
       }
+  }
+
+  private fun maybeShowDeletedForMeSnackbar(records: Set<MessageRecord>) {
+    if (!SignalStore.labs.improvedMessageDeletion) {
+      return
+    }
+
+    if (records.any { it.toRecipient.isSelf } || !MessageConstraintsUtil.isValidRemoteDeleteSend(records, System.currentTimeMillis())) {
+      return
+    }
+
+    val deletedMessages = records.map(LocallyDeletedMessage::from)
+
+    Snackbar.make(binding.conversationItemRecycler, R.string.ConversationFragment__deleted_for_me, Snackbar.LENGTH_LONG)
+      .setAction(R.string.ConversationFragment_delete_for_everyone) {
+        showDeleteLocallyDeletedMessagesForEveryoneDialog(deletedMessages)
+      }
+      .show()
+  }
+
+  private fun showDeleteLocallyDeletedMessagesForEveryoneDialog(deletedMessages: List<LocallyDeletedMessage>) {
+    MaterialAlertDialogBuilder(requireContext())
+      .setTitle(R.string.ConversationFragment_delete_for_everyone_title)
+      .setMessage(R.string.ConversationFragment_this_message_will_be_deleted_for_everyone_in_the_conversation)
+      .setPositiveButton(R.string.ConversationFragment_delete_for_everyone) { _, _ ->
+        viewModel.deleteLocallyDeletedMessagesForEveryone(deletedMessages)
+      }
+      .setNegativeButton(android.R.string.cancel, null)
+      .show()
   }
 
   private fun handleEndPoll(pollId: Long?) {
@@ -3531,7 +4052,7 @@ class ConversationFragment :
       val range = computeVerticalScrollRange() - computeVerticalScrollExtent()
       val delta = range - offset
 
-      delta <= IS_SCROLLED_TO_BOTTOM_THRESHOLD
+      delta <= IS_SCROLLED_TO_BOTTOM_THRESHOLD + mediaKeyboardController.expandedOverlapPx
     }
   }
 
@@ -3541,6 +4062,17 @@ class ConversationFragment :
 
   private fun shouldScrollToBottom(): Boolean {
     return isScrolledToBottom() || layoutManager.findFirstVisibleItemPosition() <= 0
+  }
+
+  /**
+   * The open search view's text field, or null when search is closed. Focusing the [SearchView] itself
+   * does not bring the keyboard up, since the keyboard follows the focused field rather than its host.
+   */
+  private fun expandedSearchField(): EditText? {
+    return searchMenuItem
+      ?.takeIf { it.isActionViewExpanded }
+      ?.actionView
+      ?.findViewById(androidx.appcompat.R.id.search_src_text)
   }
 
   private fun closeChatSearch() {
@@ -3554,7 +4086,9 @@ class ConversationFragment :
   }
 
   private fun scrollToBottom() {
-    layoutManager.scrollToPositionWithOffset(0, 0)
+    // An expanded media keyboard covers the bottom of the list without the list's height changing, so the newest
+    // message has to be lifted clear of it or it lands behind the sheet.
+    layoutManager.scrollToPositionWithOffset(0, mediaKeyboardController.expandedOverlapPx)
     scrollListener?.onScrolled(binding.conversationItemRecycler, 0, 0)
   }
 
@@ -3609,6 +4143,11 @@ class ConversationFragment :
         }
       }, SCROLL_HEADER_CLOSE_DELAY)
     }
+  }
+
+  /** Whether the host is displaying this chat. Only [MainActivity] can resume a chat it isn't about to show. */
+  private fun isDisplayedByHost(): Boolean {
+    return activity !is MainActivity || mainNavigationViewModel.isDisplayingConversation(args.threadId)
   }
 
   private inner class ScrollListener : RecyclerView.OnScrollListener() {
@@ -3734,6 +4273,8 @@ class ConversationFragment :
     }
 
     override fun onLinkPreviewClicked(linkPreview: LinkPreview) {
+      activity ?: return
+      // MOLLY LIGHT: web links open in the restricted in-app viewer, not a browser.
       startActivity(org.thoughtcrime.securesms.util.RestrictedWebViewActivity.getIntent(requireContext(), linkPreview.url))
     }
 
@@ -3756,9 +4297,16 @@ class ConversationFragment :
       LongMessageFragment.create(messageId, isMms).show(childFragmentManager, null)
     }
 
-    override fun onStickerClicked(stickerLocator: StickerLocator) {
+    override fun onStickerClicked(stickerSlide: StickerSlide) {
       context ?: return
-      startActivity(StickerPackPreviewActivity.getIntent(stickerLocator.packId, stickerLocator.packKey))
+      val stickerLocator = stickerSlide.asAttachment().stickerLocator ?: return
+
+      StickerPreviewBottomSheet.show(
+        fragmentManager = childFragmentManager,
+        stickerLocator = stickerLocator,
+        stickerUri = stickerSlide.uri,
+        contentType = stickerSlide.contentType
+      )
     }
 
     override fun onViewOnceMessageClicked(messageRecord: MmsMessageRecord) {
@@ -3792,7 +4340,7 @@ class ConversationFragment :
       val activity = activity ?: return
       ViewCompat.setTransitionName(avatarTransitionView, "avatar")
       val bundle = ActivityOptionsCompat.makeSceneTransitionAnimation(activity, avatarTransitionView, "avatar").toBundle()
-      activity.startActivity(SharedContactDetailsActivity.getIntent(activity, contact), bundle)
+      activity.startActivity(SharedContactDetailsActivityV2.getIntent(activity, contact), bundle)
     }
 
     override fun onAddToContactsClicked(contact: Contact) {
@@ -3803,21 +4351,54 @@ class ConversationFragment :
       )
     }
 
-    override fun onMessageSharedContactClicked(choices: MutableList<Recipient>) {
+    override fun onMessageSharedContactClicked(contact: Contact, choices: MutableList<Recipient>) {
       val context = context ?: return
-      ContactUtil.selectRecipientThroughDialog(context, choices, Locale.getDefault()) { recipient: Recipient ->
-        CommunicationActions.startConversation(context, recipient, null)
+
+      if (choices.isNotEmpty()) {
+        ContactUtil.selectRecipientThroughDialog(context, choices, Locale.getDefault()) { recipient: Recipient ->
+          CommunicationActions.startConversation(context, recipient, null)
+        }
+        return
+      }
+
+      // A card that carries only an ACI has nobody to pick between and no row yet, so tapping it is
+      // what seeds one.
+      viewLifecycleOwner.lifecycleScope.launch {
+        val recipientId = withContext(SignalDispatchers.IO) { contact.resolveOrCreateSignalRecipient() } ?: return@launch
+        CommunicationActions.startConversation(context, Recipient.resolved(recipientId), null)
       }
     }
 
-    override fun onInviteSharedContactClicked(choices: MutableList<Recipient>) {
+    override fun onAddSharedContactToGroupClicked(contact: Contact) {
       val context = context ?: return
-      ContactUtil.selectRecipientThroughDialog(context, choices, Locale.getDefault()) { recipient: Recipient ->
-        CommunicationActions.composeSmsThroughDefaultApp(
-          context,
-          recipient,
-          getString(R.string.InviteActivity_lets_switch_to_signal, getString(R.string.install_url))
-        )
+      val groupRecipient = viewModel.recipientSnapshot ?: return
+
+      MaterialAlertDialogBuilder(context)
+        .setMessage(getString(R.string.SharedContactView_add_s_to_s, ContactUtil.getDisplayName(contact), groupRecipient.getDisplayName(context)))
+        .setPositiveButton(R.string.SharedContactView_add_to_group) { _, _ -> addSharedContactToGroup(contact, groupRecipient) }
+        .setNegativeButton(android.R.string.cancel, null)
+        .show()
+    }
+
+    /** A number gets an SMS, an email only card gets an email, since those are the only two ways to reach them. */
+    override fun onInviteSharedContactClicked(contact: Contact) {
+      val context = context ?: return
+      val inviteText = getString(CoreUtilsR.string.Invite__lets_switch_to_signal, getString(CoreUtilsR.string.install_url))
+      val numbers = contact.phoneNumbers.map { it.number }
+      val email = contact.emails.firstOrNull()?.email
+
+      if (numbers.isNotEmpty()) {
+        ContactUtil.selectNumberThroughDialog(context, numbers, Locale.getDefault()) { number ->
+          val intent = Intent(Intent.ACTION_SENDTO, "smsto:$number".toUri()).putExtra("sms_body", inviteText)
+
+          try {
+            context.startActivity(intent)
+          } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "No messaging app to send an invite with.", e)
+          }
+        }
+      } else if (email != null) {
+        CommunicationActions.openEmail(context, email, getString(R.string.SharedContactDetailsScreen__join_me_on_signal), inviteText)
       }
     }
 
@@ -3836,7 +4417,36 @@ class ConversationFragment :
 
     override fun onItemDoubleClick(item: MultiselectPart) {
       Log.d(TAG, "onItemDoubleClick")
-      onDoubleTapToEdit(item.conversationMessage)
+      onDoubleTap(item.conversationMessage)
+    }
+
+    // MOLLY: Upstream double taps edit an outgoing message. An incoming one has nothing to edit, so
+    // we send the first preferred reaction instead.
+    private fun onDoubleTap(conversationMessage: ConversationMessage) {
+      if (conversationMessage.messageRecord.isOutgoing) {
+        onDoubleTapToEdit(conversationMessage)
+      } else {
+        onDoubleTapToQuickReact(conversationMessage)
+      }
+    }
+
+    private fun onDoubleTapToQuickReact(conversationMessage: ConversationMessage) {
+      if (isActionModeStarted()) {
+        return
+      }
+
+      val messageRecord = conversationMessage.messageRecord
+      if (messageRecord.isInMemoryMessageRecord || !messageRecord.isValidReactionTarget()) {
+        return
+      }
+
+      val recipient = viewModel.recipientSnapshot ?: return
+      if (recipient.isBlocked || viewModel.hasMessageRequestState || (recipient.isGroup && !recipient.isActiveGroup)) {
+        return
+      }
+
+      chatHost.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+      disposables += viewModel.updateReaction(messageRecord, SignalStore.emoji.reactions.first()).subscribe()
     }
 
     private fun onDoubleTapToEdit(conversationMessage: ConversationMessage) {
@@ -3884,7 +4494,7 @@ class ConversationFragment :
       } else if (messageRecord.hasFailedWithNetworkFailures()) {
         ConversationDialogs.displayMessageCouldNotBeSentDialog(requireContext(), messageRecord)
       } else {
-        chatRouter.goToChatDetail(MainNavigationDetailLocation.Chats.MessageDetails(recipientId, MessageId(messageRecord.id)))
+        mainNavigationEventSink.onEvent(MainNavigationEvents.GoToDetail(MainDetailRoute.Chats.MessageDetails(recipientId, MessageId(messageRecord.id))))
       }
     }
 
@@ -4024,9 +4634,7 @@ class ConversationFragment :
       adapter.playInlineContent(conversationMessage)
     }
 
-    override fun onInMemoryMessageClicked(messageRecord: InMemoryMessageRecord) {
-      ConversationDialogs.displayInMemoryMessageDialog(requireContext(), messageRecord)
-    }
+    override fun onInMemoryMessageClicked(messageRecord: InMemoryMessageRecord) = Unit
 
     override fun onViewGroupDescriptionChange(groupId: GroupId?, description: String, isMessageRequestAccepted: Boolean) {
       if (groupId != null) {
@@ -4040,11 +4648,13 @@ class ConversationFragment :
 
     override fun onChangeProfileNameUpdateContact(recipient: Recipient) {
       if (recipient.isSystemContact) {
-        startActivity(
-          Intent(Intent.ACTION_EDIT).apply {
-            setDataAndType(recipient.contactUri, ContactsContract.Contacts.CONTENT_ITEM_TYPE)
-          }
-        )
+        viewLifecycleOwner.lifecycleScope.launch {
+          startActivity(
+            Intent(Intent.ACTION_EDIT).apply {
+              setDataAndType(SystemContactUris.resolve(requireContext(), recipient), ContactsContract.Contacts.CONTENT_ITEM_TYPE)
+            }
+          )
+        }
       } else {
         nicknameEditActivityLauncher.launch(NicknameActivity.Args(recipientId = recipient.id, focusNoteFirst = false))
       }
@@ -4053,8 +4663,9 @@ class ConversationFragment :
     override fun onCallToAction(action: String) {
       when (action) {
         "gift_badge" -> Unit  // MOLLY: No action
+        "donate" -> Unit // MOLLY: No action
         "username_edit" -> startActivity(EditProfileActivity.getIntentForUsernameEdit(requireContext()))
-        "calls_tab" -> startActivity(MainActivity.clearTopAndOpenTab(requireContext(), MainNavigationListLocation.CALLS))
+        "calls_tab" -> startActivity(MainActivity.clearTopAndOpenTab(requireContext(), MainListRoute.Calls))
         "chat_folder" -> startActivity(AppSettingsActivity.chatFolders(requireContext()))
         "remote_backups" -> {
           if (SignalStore.backup.areBackupsEnabled) {
@@ -4127,19 +4738,14 @@ class ConversationFragment :
       }
 
       if (args.isVideoGif) {
-        val adapterPosition: Int = binding.conversationItemRecycler.getChildAdapterPosition(parent)
-        val holder: GiphyMp4ProjectionPlayerHolder? = giphyMp4ProjectionRecycler.getCurrentHolder(adapterPosition)
-        if (holder != null) {
-          parent.showProjectionArea()
-          holder.hide()
-        }
+        inlineVideoController.hold(parent)
       }
 
       container.hideAll(composeText)
 
-      sharedElement.transitionName = MediaPreviewV2Activity.SHARED_ELEMENT_TRANSITION_NAME
+      sharedElement.transitionName = MediaViewerActivity.SHARED_ELEMENT_TRANSITION_NAME
       requireActivity().setExitSharedElementCallback(MaterialContainerTransformSharedElementCallback())
-      val options = ActivityOptions.makeSceneTransitionAnimation(requireActivity(), sharedElement, MediaPreviewV2Activity.SHARED_ELEMENT_TRANSITION_NAME)
+      val options = ActivityOptions.makeSceneTransitionAnimation(requireActivity(), sharedElement, MediaViewerActivity.SHARED_ELEMENT_TRANSITION_NAME)
       requireActivity().startActivity(MediaIntentFactory.create(requireActivity(), args), options.toBundle())
     }
 
@@ -4207,11 +4813,6 @@ class ConversationFragment :
         (!recipient.isGroup || recipient.isActiveGroup) &&
         adapter.selectedItems.isEmpty()
       ) {
-        multiselectItemDecoration.setFocusedItem(MultiselectPart.Message(item.conversationMessage))
-        binding.conversationItemRecycler.invalidateItemDecorations()
-        binding.reactionsShade.visibility = View.VISIBLE
-        binding.conversationItemRecycler.suppressLayout(true)
-
         val target: InteractiveConversationElement? = if (itemView is InteractiveConversationElement) {
           itemView
         } else {
@@ -4224,103 +4825,11 @@ class ConversationFragment :
         }
 
         if (target != null) {
-          val audioUri = messageRecord.getAudioUriForLongClick()
-          if (audioUri != null) {
-            getVoiceNoteMediaController().pausePlayback(audioUri)
-          }
-
-          val childAdapterPosition = target.getAdapterPosition(binding.conversationItemRecycler)
-          var mp4Holder: GiphyMp4ProjectionPlayerHolder? = null
-          var videoBitmap: Bitmap? = null
-          if (childAdapterPosition != RecyclerView.NO_POSITION) {
-            mp4Holder = giphyMp4ProjectionRecycler.getCurrentHolder(childAdapterPosition)
-            if (mp4Holder?.isVisible == true) {
-              mp4Holder.pause()
-              videoBitmap = mp4Holder.bitmap
-              mp4Holder.hide()
-            }
-          }
-
-          val snapshot = ConversationItemSelection.snapshotView(target, binding.conversationItemRecycler, messageRecord, videoBitmap)
-
+          // Read before anything is asked to hide, or the keyboard cannot be brought back on dismiss.
           val focusedView = if (container.isInputShowing || !container.isKeyboardShowing) null else itemView.rootView.findFocus()
-          val bodyBubble = target.bubbleView
-          val selectedConversationModel = SelectedConversationModel(
-            bitmap = snapshot,
-            itemX = itemView.x,
-            itemY = itemView.y + binding.conversationItemRecycler.translationY,
-            bubbleY = bodyBubble.y,
-            bubbleWidth = bodyBubble.width,
-            audioUri = audioUri,
-            isOutgoing = messageRecord.isOutgoing,
-            focusedView = focusedView,
-            snapshotMetrics = target.getSnapshotStrategy()?.snapshotMetrics ?: InteractiveConversationElement.SnapshotMetrics(
-              snapshotOffset = bodyBubble.x,
-              contextMenuPadding = bodyBubble.x
-            )
-          )
 
-          bodyBubble.visibility = View.INVISIBLE
-          target.reactionsView.visibility = View.INVISIBLE
-
-          val quotedIndicatorVisible = target.quotedIndicatorView?.visibility == View.VISIBLE
-          if (quotedIndicatorVisible) {
-            ViewUtil.fadeOut(target.quotedIndicatorView!!, 150, View.INVISIBLE)
-          }
-
-          container.hideKeyboard(composeText, keepHeightOverride = true)
-
-          viewModel.setHideScrollButtonsForReactionOverlay(true)
-
-          val targetViews: InteractiveConversationElement = target
-          handleReaction(
-            item.conversationMessage,
-            ReactionsToolbarListener(item.conversationMessage),
-            selectedConversationModel,
-            object : OnHideListener {
-              override fun startHide(focusedView: View?) {
-                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || activity == null || activity?.isFinishing == true) {
-                  return
-                }
-
-                multiselectItemDecoration.hideShade(binding.conversationItemRecycler)
-                ViewUtil.fadeOut(binding.reactionsShade, resources.getInteger(R.integer.reaction_scrubber_hide_duration), View.GONE)
-
-                if (focusedView == composeText || searchMenuItem?.isActionViewExpanded == true) {
-                  container.showSoftkey(composeText)
-                }
-              }
-
-              override fun onHide() {
-                viewModel.setIsReactionDelegateShowing(false)
-
-                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || activity == null || activity?.isFinishing == true) {
-                  return
-                }
-
-                binding.conversationItemRecycler.suppressLayout(false)
-                if (selectedConversationModel.audioUri != null) {
-                  getVoiceNoteMediaController().resumePlayback(selectedConversationModel.audioUri, messageRecord.id)
-                }
-
-                clearFocusedItem()
-
-                if (mp4Holder != null) {
-                  mp4Holder.show()
-                  mp4Holder.resume()
-                }
-
-                bodyBubble.visibility = View.VISIBLE
-                targetViews.reactionsView.visibility = View.VISIBLE
-
-                if (quotedIndicatorVisible && targetViews.quotedIndicatorView != null) {
-                  ViewUtil.fadeIn(targetViews.quotedIndicatorView!!, 150)
-                }
-
-                viewModel.setHideScrollButtonsForReactionOverlay(false)
-              }
-            }
-          )
+          container.hideAll(composeText)
+          showReactionOverlay(item, target, focusedView)
         }
       } else if (item.conversationMessage.isActiveCollapsedHead) {
         viewModel.onExpandEvents(item.conversationMessage.messageRecord.id)
@@ -4331,6 +4840,130 @@ class ConversationFragment :
       }
     }
 
+    /** Snapshots [target] and hands it to the reaction overlay. */
+    private fun showReactionOverlay(
+      item: MultiselectPart,
+      target: InteractiveConversationElement,
+      focusedView: View?
+    ) {
+      if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || activity == null || activity?.isFinishing == true) {
+        return
+      }
+
+      if (reactionOverlay.isShowing) {
+        // Nothing below would be undone by a hide that never comes.
+        Log.w(TAG, "Long press while the reaction overlay is still showing. Ignoring.")
+        return
+      }
+
+      val messageRecord = item.getMessageRecord()
+
+      // Held, not re-read: teardown has to work from a screen that is already going.
+      val recycler = binding.conversationItemRecycler
+
+      multiselectItemDecoration.setFocusedItem(MultiselectPart.Message(item.conversationMessage))
+      recycler.invalidateItemDecorations()
+      recycler.suppressLayout(true)
+
+      val audioUri = messageRecord.getAudioUriForLongClick()
+      if (audioUri != null) {
+        getVoiceNoteMediaController().pausePlayback(audioUri)
+      }
+
+      // TextureViews don't draw into a Canvas-backed bitmap, so the current video frame is drawn in separately.
+      val videoSlot = (target.root as? InlineVideoCell)?.surfaceHost?.slot?.takeIf { it.hasRenderedFirstFrame }
+      videoSlot?.pause()
+      val videoBitmap: Bitmap? = videoSlot?.textureView?.bitmap
+
+      val snapshot = ConversationItemSelection.snapshotView(target, recycler, messageRecord, videoBitmap)
+
+      val bodyBubble = target.bubbleView
+      val snapshotMetrics = target.getSnapshotStrategy()?.snapshotMetrics ?: InteractiveConversationElement.SnapshotMetrics(
+        snapshotOffset = bodyBubble.x,
+        contextMenuPadding = bodyBubble.x
+      )
+
+      val origin = overlayOriginOf(target, recycler)
+      val overlaySnapshot = ReactionOverlaySnapshot(
+        bitmap = snapshot.asImageBitmap(),
+        bubbleX = origin.x + snapshotMetrics.snapshotOffset,
+        bubbleY = origin.y + bodyBubble.y,
+        bubbleWidth = bodyBubble.width,
+        contextMenuX = origin.x + snapshotMetrics.contextMenuPadding,
+        isMessageOnLeft = messageRecord.isOutgoing xor ViewUtil.isLtr(recycler),
+        returnPosition = {
+          if (view == null || target.root.parent == null || target.conversationMessage.messageRecord.id != messageRecord.id) {
+            null
+          } else {
+            val current = overlayOriginOf(target, recycler)
+            Offset(current.x + snapshotMetrics.snapshotOffset, current.y + bodyBubble.y)
+          }
+        }
+      )
+
+      bodyBubble.visibility = View.INVISIBLE
+      target.reactionsView.visibility = View.INVISIBLE
+
+      val quotedIndicatorVisible = target.quotedIndicatorView?.visibility == View.VISIBLE
+      if (quotedIndicatorVisible) {
+        ViewUtil.fadeOut(target.quotedIndicatorView!!, 150, View.INVISIBLE)
+      }
+
+      viewModel.setHideScrollButtonsForReactionOverlay(true)
+
+      reactionActionListener = ReactionsToolbarListener(item.conversationMessage)
+      reactionHideListener = object : ReactionOverlayHideListener {
+        override fun startHide(focusedView: View?): Boolean {
+          // Ahead of the started check: a dismiss while stopped would leave the chat dimmed.
+          multiselectItemDecoration.hideShade(recycler)
+
+          if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || activity == null || activity?.isFinishing == true) {
+            return false
+          }
+
+          val searchField = expandedSearchField()
+          return if (searchField != null && focusedView == searchField) {
+            // The input panel is gone while search is open, so composeText cannot take the keyboard back.
+            container.showSoftkey(searchField)
+            true
+          } else if (focusedView == composeText) {
+            container.showSoftkey(composeText)
+            true
+          } else {
+            false
+          }
+        }
+
+        override fun onHide() {
+          viewModel.setIsReactionDelegateShowing(false)
+
+          // Likewise: otherwise the list stays frozen and the message invisible.
+          recycler.suppressLayout(false)
+          multiselectItemDecoration.setFocusedItem(null)
+          recycler.invalidateItemDecorations()
+          bodyBubble.visibility = View.VISIBLE
+          target.reactionsView.visibility = View.VISIBLE
+          viewModel.setHideScrollButtonsForReactionOverlay(false)
+
+          if (quotedIndicatorVisible && target.quotedIndicatorView != null) {
+            ViewUtil.fadeIn(target.quotedIndicatorView!!, 150)
+          }
+
+          if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || activity == null || activity?.isFinishing == true) {
+            return
+          }
+
+          if (audioUri != null) {
+            getVoiceNoteMediaController().resumePlayback(audioUri, messageRecord.id)
+          }
+
+          (target.root as? InlineVideoCell)?.surfaceHost?.slot?.takeIf { it === videoSlot }?.play()
+        }
+      }
+
+      handleReaction(item.conversationMessage, overlaySnapshot, focusedView)
+    }
+
     override fun onShowGroupDescriptionClicked(groupName: String, description: String, shouldLinkifyWebLinks: Boolean) {
       GroupDescriptionDialog.show(childFragmentManager, groupName, description, shouldLinkifyWebLinks)
     }
@@ -4339,6 +4972,10 @@ class ConversationFragment :
       CommunicationActions.startVideoCall(this@ConversationFragment, callLinkRootKey) {
         YouAreAlreadyInACallSnackbar.show(requireView())
       }
+    }
+
+    override fun onViewStickerPackLink(packId: String, packKey: String) {
+      startActivity(StickerPackPreviewActivityV2.createIntent(StickerPackId(packId), StickerPackKey(packKey)))
     }
 
     override fun onShowSafetyTips(forGroup: Boolean) {
@@ -4426,14 +5063,13 @@ class ConversationFragment :
 
       searchMenuItem!!.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
         override fun onMenuItemActionExpand(item: MenuItem): Boolean {
-          searchView.setIncognitoKeyboardEnabled(TextSecurePreferences.isIncognitoKeyboardEnabled(requireContext()))
+          searchView.setIncognitoKeyboardEnabled(SignalStore.settings.isIncognitoKeyboardEnabled)
           searchView.setOnQueryTextListener(queryListener)
           isSearchRequested = true
           searchViewModel.onSearchOpened()
           searchNav.visible = true
           searchNav.setData(0, 0)
           inputPanel.setHideForSearch(true)
-          viewModel.onChatSearchOpened()
           binding.conversationDisabledInput.visible = false
 
           (0 until menu.size()).forEach {
@@ -4527,7 +5163,7 @@ class ConversationFragment :
     override fun handleManageGroup() {
       viewModel.recipientSnapshot?.let { recipient ->
         container.hideKeyboard(composeText)
-        chatRouter.goToChatDetail(MainNavigationDetailLocation.Chats.ConversationSettings(recipient.id))
+        mainNavigationEventSink.onEvent(MainNavigationEvents.GoToDetail(MainDetailRoute.Chats.ConversationSettings(recipient.id)))
       }
     }
 
@@ -4565,7 +5201,7 @@ class ConversationFragment :
       viewModel.recipientSnapshot?.let { recipient ->
         if (!viewModel.hasMessageRequestState || recipient.isBlocked) {
           container.hideKeyboard(composeText)
-          chatRouter.goToChatDetail(MainNavigationDetailLocation.Chats.ConversationSettings(recipient.id))
+          mainNavigationEventSink.onEvent(MainNavigationEvents.GoToDetail(MainDetailRoute.Chats.ConversationSettings(recipient.id)))
         }
       }
     }
@@ -4619,12 +5255,12 @@ class ConversationFragment :
 
     override fun handleExportChat() {
       MaterialAlertDialogBuilder(requireContext())
-        .setTitle(R.string.ChatExportDialogs__export_chat_history_title)
-        .setMessage(R.string.ChatExportDialogs__export_confirm_body)
-        .setPositiveButton(R.string.ChatExportDialogs__export_with_media) { _, _ ->
+        .setTitle(AppSettingsR.string.ChatExportDialogs__export_chat_history_title)
+        .setMessage(AppSettingsR.string.ChatExportDialogs__export_confirm_body)
+        .setPositiveButton(AppSettingsR.string.ChatExportDialogs__export_with_media) { _, _ ->
           viewModel.startPlaintextExport(requireContext().applicationContext, includeMedia = true)
         }
-        .setNeutralButton(R.string.ChatExportDialogs__export_without_media) { _, _ ->
+        .setNeutralButton(AppSettingsR.string.ChatExportDialogs__export_without_media) { _, _ ->
           viewModel.startPlaintextExport(requireContext().applicationContext, includeMedia = false)
         }
         .setNegativeButton(android.R.string.cancel, null)
@@ -4632,27 +5268,16 @@ class ConversationFragment :
     }
   }
 
-  private inner class OnReactionsSelectedListener : ConversationReactionOverlay.OnReactionSelectedListener {
-    override fun onReactionSelected(messageRecord: MessageRecord, emoji: String?) {
-      reactionDelegate.hide()
-
-      if (emoji != null) {
-        disposables += viewModel.updateReaction(messageRecord, emoji).subscribe()
-      }
-    }
-
-    override fun onCustomReactionSelected(messageRecord: MessageRecord, hasAddedCustomEmoji: Boolean) {
-      reactionDelegate.hide()
-      disposables += viewModel.updateCustomReaction(messageRecord, hasAddedCustomEmoji)
-        .observeOn(AndroidSchedulers.mainThread())
-        .subscribeBy(
-          onSuccess = {
-            ReactWithAnyEmojiBottomSheetDialogFragment
-              .createForMessageRecord(messageRecord, -1)
-              .show(childFragmentManager, BottomSheetUtil.STANDARD_BOTTOM_SHEET_FRAGMENT_TAG)
-          }
-        )
-    }
+  private fun onCustomReactionSelected(messageRecord: MessageRecord, hasAddedCustomEmoji: Boolean) {
+    disposables += viewModel.updateCustomReaction(messageRecord, hasAddedCustomEmoji)
+      .observeOn(AndroidSchedulers.mainThread())
+      .subscribeBy(
+        onSuccess = {
+          ReactWithAnyEmojiBottomSheetDialogFragment
+            .createForMessageRecord(messageRecord)
+            .show(childFragmentManager, BottomSheetUtil.STANDARD_BOTTOM_SHEET_FRAGMENT_TAG)
+        }
+      )
   }
 
   private inner class MotionEventRelayDrain(lifecycleOwner: LifecycleOwner) : MotionEventRelay.Drain {
@@ -4660,7 +5285,7 @@ class ConversationFragment :
 
     override fun accept(motionEvent: MotionEvent): Boolean {
       return if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-        reactionDelegate.applyTouchEvent(motionEvent)
+        reactionOverlay.applyTouchEvent(motionEvent)
       } else {
         false
       }
@@ -4669,23 +5294,24 @@ class ConversationFragment :
 
   private inner class ReactionsToolbarListener(
     private val conversationMessage: ConversationMessage
-  ) : OnActionSelectedListener {
-    override fun onActionSelected(action: ConversationReactionOverlay.Action) {
+  ) {
+    fun onActionSelected(action: ReactionAction) {
       when (action) {
-        ConversationReactionOverlay.Action.REPLY -> handleReplyToMessage(conversationMessage)
-        ConversationReactionOverlay.Action.EDIT -> handleEditMessage(conversationMessage)
-        ConversationReactionOverlay.Action.FORWARD -> handleForwardMessageParts(conversationMessage.multiselectCollection.toSet())
-        ConversationReactionOverlay.Action.RESEND -> handleResend(conversationMessage)
-        ConversationReactionOverlay.Action.DOWNLOAD -> handleSaveAttachment(conversationMessage.messageRecord as MmsMessageRecord)
-        ConversationReactionOverlay.Action.COPY -> handleCopyMessage(conversationMessage.multiselectCollection.toSet())
-        ConversationReactionOverlay.Action.MULTISELECT -> handleEnterMultiselect(conversationMessage)
-        ConversationReactionOverlay.Action.VIEW_INFO -> handleDisplayDetails(conversationMessage)
-        ConversationReactionOverlay.Action.DELETE -> handleDeleteMessages(conversationMessage.multiselectCollection.toSet())
-        ConversationReactionOverlay.Action.END_POLL -> handleEndPoll(conversationMessage.messageRecord.getPoll()?.id)
-        ConversationReactionOverlay.Action.PIN_MESSAGE -> handlePinMessage(conversationMessage)
-        ConversationReactionOverlay.Action.UNPIN_MESSAGE -> handleUnpinMessage(conversationMessage.messageRecord.id)
-        ConversationReactionOverlay.Action.STAR_MESSAGE -> handleStarMessages(setOf(conversationMessage.messageRecord.id))
-        ConversationReactionOverlay.Action.UNSTAR_MESSAGE -> handleUnstarMessages(setOf(conversationMessage.messageRecord.id))
+        ReactionAction.REPLY -> handleReplyToMessage(conversationMessage)
+        ReactionAction.EDIT -> handleEditMessage(conversationMessage)
+        ReactionAction.FORWARD -> handleForwardMessageParts(conversationMessage.multiselectCollection.toSet())
+        ReactionAction.RESEND -> handleResend(conversationMessage)
+        ReactionAction.DOWNLOAD -> handleSaveAttachment(conversationMessage.messageRecord as MmsMessageRecord)
+        ReactionAction.COPY -> handleCopyMessage(conversationMessage.multiselectCollection.toSet())
+        ReactionAction.MULTISELECT -> handleEnterMultiselect(conversationMessage)
+        ReactionAction.VIEW_INFO -> handleDisplayDetails(conversationMessage)
+        ReactionAction.DELETE -> handleDeleteMessages(conversationMessage.multiselectCollection.toSet())
+        ReactionAction.END_POLL -> handleEndPoll(conversationMessage.messageRecord.getPoll()?.id)
+        ReactionAction.PIN_MESSAGE -> handlePinMessage(conversationMessage)
+        ReactionAction.UNPIN_MESSAGE -> handleUnpinMessage(conversationMessage.messageRecord.id)
+        ReactionAction.STAR_MESSAGE -> handleStarMessages(setOf(conversationMessage.messageRecord.id))
+        ReactionAction.UNSTAR_MESSAGE -> handleUnstarMessages(setOf(conversationMessage.messageRecord.id))
+        ReactionAction.VIEW_STICKER_PACK -> handleViewStickerPack(conversationMessage)
       }
     }
   }
@@ -4695,6 +5321,10 @@ class ConversationFragment :
 
   private inner class ActivityResultCallbacks : ConversationActivityResultContracts.Callbacks {
     override fun onSendContacts(contacts: List<Contact>) {
+      if (contacts.isEmpty()) {
+        return
+      }
+
       sendMessageWithoutComposeInput(
         contacts = contacts,
         clearCompose = false
@@ -4773,10 +5403,10 @@ class ConversationFragment :
       )
     }
 
-    override fun onContactSelect(uri: Uri?) {
+    override fun onContactSelect(source: SharedContactSource?) {
       val recipient = viewModel.recipientSnapshot
-      if (uri != null && recipient != null) {
-        conversationActivityResultContracts.launchContactShareEditor(uri, recipient.chatColors)
+      if (source != null && recipient != null) {
+        conversationActivityResultContracts.launchContactShareEditor(source, recipient.id)
       }
     }
 
@@ -4824,7 +5454,7 @@ class ConversationFragment :
     }
 
     override fun reRegisterAction() {
-      startActivity(RegistrationActivity.newIntentForReRegistration(requireContext()))
+      startActivity(RegistrationIntents.newIntentForReRegistration(requireContext()))
     }
 
     override fun reviewJoinRequestsAction() {
@@ -4918,11 +5548,11 @@ class ConversationFragment :
     }
 
     override fun onReRegisterClicked() {
-      startActivity(RegistrationActivity.newIntentForReRegistration(requireContext()))
+      startActivity(RegistrationIntents.newIntentForReRegistration(requireContext()))
     }
 
     override fun onReLinkDeviceClicked() {
-      startActivity(RegistrationActivity.newIntentForReLinkDevice(requireContext()))
+      startActivity(RegistrationIntents.newIntentForReLinkDevice(requireContext()))
     }
 
     override fun onCancelGroupRequestClicked() {
@@ -5004,7 +5634,7 @@ class ConversationFragment :
         inputPanel.onSaveRecordDraft()
       }
 
-      ScheduleMessageContextMenu.show(sendButton, (requireView() as ViewGroup)) { time ->
+      ScheduleMessageContextMenu.show(sendButton, (conversationContent as ViewGroup)) { time ->
         if (time == -1L) {
           showSchedule(childFragmentManager)
         } else {
@@ -5175,7 +5805,7 @@ class ConversationFragment :
     }
 
     override fun onEmojiToggle() {
-      container.toggleInput(MediaKeyboardFragmentCreator, composeText, showSoftKeyOnHide = true)
+      container.toggleInput(ChatKeyboards.Media, composeText, showSoftKeyOnHide = true)
     }
 
     override fun onLinkPreviewCanceled() {
@@ -5203,10 +5833,10 @@ class ConversationFragment :
 
     override fun onEnterEditMode() {
       updateToggleButtonState()
-      previousPage = keyboardPagerViewModel.page().value
-      previousPages = keyboardPagerViewModel.pages().value
-      keyboardPagerViewModel.setOnlyPage(KeyboardPage.EMOJI)
-      onKeyboardChanged(KeyboardPage.EMOJI)
+      previousTab = preferredKeyboardTab()
+      mediaKeyboardTabs = setOf(MediaKeyboardTab.EMOJI)
+      // Also persists the mode, so read [previousTab] before this and restore it on the way out.
+      onKeyboardChanged(MediaKeyboardTab.EMOJI)
       stickerViewModel.onInputTextUpdated("")
       updateLinkPreviewState()
     }
@@ -5214,14 +5844,10 @@ class ConversationFragment :
     override fun onExitEditMode() {
       updateToggleButtonState()
       draftViewModel.deleteMessageEditDraft()
-      if (previousPages != null) {
-        keyboardPagerViewModel.setPages(previousPages!!)
-        previousPages = null
-      }
-      if (previousPage != null) {
-        keyboardPagerViewModel.switchToPage(previousPage!!)
-        onKeyboardChanged(previousPage!!)
-        previousPage = null
+      mediaKeyboardTabs = null
+      previousTab?.let {
+        onKeyboardChanged(it)
+        previousTab = null
       }
       updateLinkPreviewState()
     }
@@ -5245,6 +5871,10 @@ class ConversationFragment :
               sendKeyboardImage(uri, contentType!!, it)
             },
             onComplete = {
+              sendKeyboardImage(uri, contentType!!, null)
+            },
+            onError = {
+              Log.w(TAG, "Failed to read details for the keyboard image. Continuing without them.", it)
               sendKeyboardImage(uri, contentType!!, null)
             }
           )
@@ -5286,50 +5916,8 @@ class ConversationFragment :
     }
   }
 
-  private object AttachmentKeyboardFragmentCreator : InputAwareConstraintLayout.FragmentCreator {
-    override val id: Int = ATTACHMENT_KEYBOARD_FRAGMENT_CREATOR_ID
-    override fun create(): Fragment = AttachmentKeyboardFragment()
-  }
-
-  private inner class AttachmentKeyboardFragmentListener : FragmentResultListener {
-    @Suppress("DEPRECATION")
-    override fun onFragmentResult(requestKey: String, result: Bundle) {
-      val recipient = viewModel.recipientSnapshot ?: return
-      val button: AttachmentKeyboardButton? = result.getSerializable(AttachmentKeyboardFragment.BUTTON_RESULT) as? AttachmentKeyboardButton
-      val media: Media? = result.getParcelable(AttachmentKeyboardFragment.MEDIA_RESULT)
-
-      if (button != null) {
-        when (button) {
-          AttachmentKeyboardButton.GALLERY -> conversationActivityResultContracts.launchGallery(recipient.id, composeText.textTrimmed, inputPanel.quote.isPresent)
-
-          AttachmentKeyboardButton.CONTACT -> conversationActivityResultContracts.launchSelectContact()
-
-          AttachmentKeyboardButton.LOCATION -> conversationActivityResultContracts.launchSelectLocation(recipient.chatColors)
-
-          AttachmentKeyboardButton.FILE -> {
-            if (!conversationActivityResultContracts.launchSelectFile()) {
-              toast(R.string.AttachmentManager_cant_open_media_selection, Toast.LENGTH_LONG)
-            }
-          }
-
-          AttachmentKeyboardButton.POLL -> {
-            CreatePollFragment.show(childFragmentManager)
-            childFragmentManager.setFragmentResultListener(CreatePollFragment.REQUEST_KEY, requireActivity()) { _, bundle ->
-              sendPoll(recipient, Poll.fromBundle(bundle))
-            }
-          }
-        }
-      } else if (media != null) {
-        conversationActivityResultContracts.launchMediaEditor(listOf(media), recipient.id, composeText.textTrimmed)
-      }
-
-      container.hideInput()
-    }
-  }
-
-  // LIGHT-STYLE PASS: dispatches results from the new resting-bar plus-icon
-  // sheet (camera/gallery/audio), mirroring AttachmentKeyboardFragmentListener
-  // above but for the new bottom-sheet entry point.
+  // LIGHT-STYLE PASS: dispatches results from the resting-bar plus-icon sheet (camera/gallery/audio),
+  // mirroring AttachmentKeyboardFragmentListener but for the bottom-sheet entry point.
   private inner class AttachmentPickerBottomSheetDialogFragmentListener : FragmentResultListener {
     override fun onFragmentResult(requestKey: String, result: Bundle) {
       val recipient = viewModel.recipientSnapshot ?: return
@@ -5345,14 +5933,10 @@ class ConversationFragment :
 
   private var recordingStartTimeMs: Long = 0L
 
-  // LIGHT-STYLE PASS: live elapsed-time counter for the sheet-triggered
-  // recording flow, mirroring InputPanel's own internal RecordTime (which
-  // isn't visible here since InputPanel's view stays hidden for this tap
-  // flow). Self-rescheduling Runnable so the same instance can be canceled
-  // via ThreadUtil.cancelRunnableOnMain when recording stops. Deliberately
-  // elapsed-time only, no "/ max duration" -- the app's real cap is 1 hour,
-  // which isn't a meaningful limit to display against. No pulsing/blinking
-  // indicator either, matching the Light reference's own plain messaging UI.
+  // LIGHT-STYLE PASS: live elapsed-time counter for the sheet-triggered recording flow, mirroring
+  // InputPanel's own internal RecordTime (not visible here since InputPanel stays hidden for this
+  // tap flow). Self-rescheduling so the same instance can be cancelled when recording stops.
+  // Elapsed time only (the real cap is 1 hour) and no blinking indicator, to match Light's plain UI.
   private val recordingTimerTick = object : Runnable {
     override fun run() {
       val elapsedSeconds = (System.currentTimeMillis() - recordingStartTimeMs) / 1000L
@@ -5362,13 +5946,9 @@ class ConversationFragment :
   }
 
   /**
-   * LIGHT-STYLE PASS: starts a voice message from the attachment sheet's audio
-   * icon (a tap, not press-and-hold) -- reuses [InputPanel]'s existing
-   * recording state machine ([InputPanel.onRecordPressed]) which already
-   * drives [voiceMessageRecordingDelegate] end-to-end; only the visible
-   * trigger differs. The resting bar swaps to a recording indicator + stop
-   * button while [InputPanel] itself stays hidden (its own internal
-   * recording UI is designed for the press-and-hold gesture, not this tap flow).
+   * LIGHT-STYLE PASS: starts a voice message from the attachment sheet's audio icon (a tap, not
+   * press-and-hold). Reuses [InputPanel]'s recording state machine; only the visible trigger
+   * differs. The resting bar swaps to a recording indicator plus stop button.
    */
   private fun startAudioRecordingFromSheet() {
     binding.conversationLightActionBar.lightActionBarRestingGroup.visible = false
@@ -5395,63 +5975,39 @@ class ConversationFragment :
     binding.conversationLightActionBar.lightActionBarRestingGroup.visible = true
   }
 
-  private object MediaKeyboardFragmentCreator : InputAwareConstraintLayout.FragmentCreator {
-    override val id: Int = MEDIA_KEYBOARD_FRAGMENT_CREATOR_ID
-    override fun create(): Fragment = KeyboardPagerFragment().apply {
-      arguments = bundleOf(KeyboardPagerFragment.ARG_SET_NAV_COLOR to false)
-    }
-  }
+  private inner class AttachmentKeyboardFragmentListener : FragmentResultListener {
+    @Suppress("DEPRECATION")
+    override fun onFragmentResult(requestKey: String, result: Bundle) {
+      val recipient = viewModel.recipientSnapshot ?: return
+      val button: AttachmentKeyboardButton? = result.getSerializable(AttachmentKeyboardFragment.BUTTON_RESULT) as? AttachmentKeyboardButton
+      val media: Media? = result.getParcelable(AttachmentKeyboardFragment.MEDIA_RESULT)
 
-  private inner class KeyboardEvents :
-    InputAwareConstraintLayout.Listener,
-    InsetAwareConstraintLayout.KeyboardStateListener {
+      if (button != null) {
+        when (button) {
+          AttachmentKeyboardButton.GALLERY -> conversationActivityResultContracts.launchGallery(recipient.id, composeText.textTrimmed, inputPanel.quote.isPresent)
 
-    override fun onInputShown(fragmentCreatorId: Int) {
-      when (fragmentCreatorId) {
-        ATTACHMENT_KEYBOARD_FRAGMENT_CREATOR_ID -> {
-          if (viewModel.recipientSnapshot?.wallpaper != null) {
-            binding.navBar.setBackgroundColor(ThemeUtil.getThemedColor(requireContext(), R.color.wallpaper_compose_background))
-          } else {
-            binding.navBar.setBackgroundColor(ThemeUtil.getThemedColor(requireContext(), R.attr.signal_background_primary))
+          AttachmentKeyboardButton.CONTACT -> conversationActivityResultContracts.launchSelectContact(recipient.id)
+
+          AttachmentKeyboardButton.LOCATION -> conversationActivityResultContracts.launchSelectLocation(recipient.chatColors)
+
+          AttachmentKeyboardButton.FILE -> {
+            if (!conversationActivityResultContracts.launchSelectFile()) {
+              toast(R.string.AttachmentManager_cant_open_media_selection, Toast.LENGTH_LONG)
+            }
+          }
+
+          AttachmentKeyboardButton.POLL -> {
+            CreatePollFragment.show(childFragmentManager)
+            childFragmentManager.setFragmentResultListener(CreatePollFragment.REQUEST_KEY, requireActivity()) { _, bundle ->
+              sendPoll(recipient, Poll.fromBundle(bundle))
+            }
           }
         }
-
-        MEDIA_KEYBOARD_FRAGMENT_CREATOR_ID -> {
-          binding.navBar.setBackgroundColor(ThemeUtil.getThemedColor(requireContext(), R.attr.mediaKeyboardBottomBarBackgroundColor))
-        }
-
-        else -> {
-          Log.w(TAG, "Not setting navbar coloring for unknown creator id $fragmentCreatorId")
-        }
+      } else if (media != null) {
+        conversationActivityResultContracts.launchMediaEditor(listOf(media), recipient.id, composeText.textTrimmed)
       }
 
-      viewModel.setIsMediaKeyboardShowing(true)
-    }
-
-    override fun onInputHidden() {
-      setNavBarBackgroundColor(viewModel.wallpaperSnapshot != null || viewModel.recipientSnapshot?.isReleaseNotes == true)
-      viewModel.setIsMediaKeyboardShowing(false)
-    }
-
-    override fun onKeyboardShown() {
-      if (searchMenuItem?.isActionViewExpanded == true && searchMenuItem?.actionView?.hasFocus() == false) {
-        searchMenuItem?.actionView?.requestFocus()
-      }
-    }
-
-    override fun onKeyboardHidden() {
-      if (searchMenuItem?.isActionViewExpanded == true && searchMenuItem?.actionView?.hasFocus() == true) {
-        searchMenuItem?.actionView?.clearFocus()
-      }
-    }
-
-    override fun onKeyboardAnimationEnded() {
-      if (view == null) {
-        return
-      }
-      if (!container.isKeyboardShowing) {
-        closeEmojiSearch()
-      }
+      container.hideInput()
     }
   }
 
@@ -5459,31 +6015,32 @@ class ConversationFragment :
 
   //region Event Bus
 
-  @Subscribe(threadMode = ThreadMode.POSTING)
-  fun onIdentityRecordUpdate(event: IdentityRecord?) {
+  private fun subscribeToEventsWhileResumed() {
+    listOf(
+      RestartableSubscription { EventBus.default.subscribe<IdentityRecord>(handler = ::onIdentityRecordUpdate) },
+      RestartableSubscription { EventBus.default.subscribeSticky<StickerPackInstallEvent>(ThreadMode.MAIN, ::onStickerPackInstalled) },
+      RestartableSubscription { EventBus.default.subscribeSticky<GroupCallPeekEvent>(ThreadMode.MAIN, ::onGroupCallPeekEvent) },
+      RestartableSubscription { EventBus.default.subscribe<RecaptchaRequiredEvent>(ThreadMode.MAIN, ::onRecaptchaRequiredEvent) }
+    ).forEach { it.bindTo(viewLifecycleOwner, Lifecycle.State.RESUMED) }
+  }
+
+  private fun onIdentityRecordUpdate(event: IdentityRecord) {
     viewModel.updateIdentityRecordsInBackground()
   }
 
-  @Subscribe(threadMode = ThreadMode.MAIN, sticky = true)
-  fun onStickerPackInstalled(event: StickerPackInstallEvent?) {
-    if (event == null) {
-      return
-    }
-
-    EventBus.getDefault().removeStickyEvent(event)
+  private fun onStickerPackInstalled(event: StickerPackInstallEvent) {
+    EventBus.default.removeStickyEvent(event)
 
     if (!inputPanel.isStickerMode) {
       conversationTooltips.displayStickerPackInstalledTooltip(inputPanel.mediaKeyboardToggleAnchorView, event)
     }
   }
 
-  @Subscribe(threadMode = ThreadMode.MAIN, sticky = true)
-  fun onGroupCallPeekEvent(groupCallPeekEvent: GroupCallPeekEvent) {
+  private fun onGroupCallPeekEvent(groupCallPeekEvent: GroupCallPeekEvent) {
     groupCallViewModel.onGroupCallPeekEvent(groupCallPeekEvent)
   }
 
-  @Subscribe(threadMode = ThreadMode.MAIN)
-  fun onRecaptchaRequiredEvent(recaptchaRequiredEvent: RecaptchaRequiredEvent) {
+  private fun onRecaptchaRequiredEvent(recaptchaRequiredEvent: RecaptchaRequiredEvent) {
     RecaptchaProofBottomSheetFragment.show(childFragmentManager)
   }
 
@@ -5499,11 +6056,12 @@ class ConversationFragment :
     }
 
     override fun onDatePickerSelected() {
-      disposables += viewModel.getEarliestMessageSentDate().subscribe { earliestDate ->
+      disposables += viewModel.getDaysWithMessages().subscribe { epochDaysWithMessages ->
         val local = LocalDateTime.now()
           .atMidnight()
           .atUTC()
           .toMillis()
+        val earliestEpochDay = epochDaysWithMessages.minOrNull() ?: local.milliseconds.inWholeDays
         val datePicker =
           MaterialDatePicker.Builder
             .datePicker()
@@ -5511,8 +6069,8 @@ class ConversationFragment :
             .setSelection(local)
             .setCalendarConstraints(
               CalendarConstraints.Builder()
-                .setValidator(viewModel.jumpToDateValidator)
-                .setStart(earliestDate)
+                .setValidator(JumpToDateValidator.from(epochDaysWithMessages))
+                .setStart(earliestEpochDay.days.inWholeMilliseconds)
                 .setEnd(local)
                 .build()
             )
@@ -5526,7 +6084,7 @@ class ConversationFragment :
         datePicker.addOnPositiveButtonClickListener { selectedDate ->
           if (selectedDate != null) {
             val localMidnightTimestamp = Instant.ofEpochMilli(selectedDate)
-              .atZone(ZoneId.systemDefault())
+              .atZone(ZoneOffset.UTC)
               .toLocalDate()
               .atStartOfDay(ZoneId.systemDefault())
               .toInstant()

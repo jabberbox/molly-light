@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="prompt_passphrase_activity__molly_is_locked">Molly кулпуланган</string>
+    <string name="please_wait">Сураныч, күтө туруңуз…</string>
+    <string name="UsernameShareBottomSheet__copy_or_share_a_username_link">Колдонуучу атынын шилтемесин көчүрүңүз же бөлүшүңүз</string>
 </resources>

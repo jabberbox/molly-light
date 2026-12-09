@@ -16,12 +16,22 @@ import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.IdentityKeyPair
 import org.signal.libsignal.protocol.ecc.ECPrivateKey
 import org.signal.libsignal.protocol.util.Medium
+import org.signal.storage.keyvalue.KeyValueStore
+import org.signal.storage.keyvalue.LegacySharedPrefs
+import org.signal.storage.keyvalue.SignalStoreValues
+import org.signal.storage.keyvalue.booleanValue
+import org.signal.storage.keyvalue.integerValue
+import org.signal.storage.keyvalue.longValue
+import org.signal.storage.keyvalue.nullableBlobValue
+import org.signal.storage.keyvalue.stringValue
+import org.thoughtcrime.securesms.backup.v2.BackupRepository
 import org.thoughtcrime.securesms.crypto.ProfileKeyUtil
 import org.thoughtcrime.securesms.crypto.storage.PreKeyMetadataStore
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.jobmanager.impl.RegisteredConstraint
 import org.thoughtcrime.securesms.jobs.PreKeysSyncJob
+import org.thoughtcrime.securesms.notifications.UnregisteredNotifier
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.util.SecurePreferenceManager
 import org.whispersystems.signalservice.api.push.ServiceIds
@@ -45,6 +55,7 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
     private const val KEY_DEVICE_NAME = "account.device_name"
     private const val KEY_DEVICE_ID = "account.device_id"
     private const val KEY_PNI_REGISTRATION_ID = "account.pni_registration_id"
+    private const val KEY_AUTH_CREDENTIAL_SALT = "account.auth_credential_salt"
 
     private const val KEY_ACI_IDENTITY_PUBLIC_KEY = "account.aci_identity_public_key"
     private const val KEY_ACI_IDENTITY_PRIVATE_KEY = "account.aci_identity_private_key"
@@ -78,10 +89,13 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
     private const val KEY_ACI = "account.aci"
     private const val KEY_PNI = "account.pni"
     private const val KEY_IS_REGISTERED = "account.is_registered"
+    private const val KEY_IS_UNAUTHORIZED_RECEIVED = "account.is_unauthorized_received"
     private const val KEY_ACCOUNT_REGISTERED_AT = "account.registered_at"
 
     private const val KEY_HAS_LINKED_DEVICES = "account.has_linked_devices"
     private const val KEY_HAS_INACTIVE_PRIMARY_DEVICE_ALERT = "account.has_inactive_primary_device_alert"
+    private const val KEY_HAS_TWO_FACTOR_METHODS = "account.has_two_factor_methods"
+    private const val KEY_NOT_SYNCED_ROTATED_SELF_PROFILE_KEY = "account.not_synced_rotated_self_profile_key"
 
     private const val KEY_VERIFICATION_CODE_REQUESTED_AT = "account.verification_code_requested_at"
 
@@ -104,6 +118,10 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
       migrateFromSharedPrefsV3(context)
     }
 
+    if (!store.containsKey(KEY_IS_UNAUTHORIZED_RECEIVED)) {
+      migrateFromSharedPrefsV4(context)
+    }
+
     store.getString(KEY_PNI, null)?.let { pni ->
       if (!pni.startsWith("PNI:")) {
         store.beginWrite().putString(KEY_PNI, "PNI:$pni").commit()
@@ -113,18 +131,19 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
 
   public override fun onFirstEverAppLaunch() = Unit
 
-  public override fun getKeysToIncludeInBackup(): List<String> {
-    return listOf(
-      KEY_ACI_IDENTITY_PUBLIC_KEY,
-      KEY_ACI_IDENTITY_PRIVATE_KEY,
-      KEY_PNI_IDENTITY_PUBLIC_KEY,
-      KEY_PNI_IDENTITY_PRIVATE_KEY,
-      KEY_USERNAME,
-      KEY_USERNAME_LINK_ENTROPY,
-      KEY_USERNAME_LINK_SERVER_ID,
-      KEY_ACCOUNT_ENTROPY_POOL
-    )
-  }
+  override val keysToIncludeInBackup: List<String>
+    get() {
+      return listOf(
+        KEY_ACI_IDENTITY_PUBLIC_KEY,
+        KEY_ACI_IDENTITY_PRIVATE_KEY,
+        KEY_PNI_IDENTITY_PUBLIC_KEY,
+        KEY_PNI_IDENTITY_PRIVATE_KEY,
+        KEY_USERNAME,
+        KEY_USERNAME_LINK_ENTROPY,
+        KEY_USERNAME_LINK_SERVER_ID,
+        KEY_ACCOUNT_ENTROPY_POOL
+      )
+    }
 
   val accountEntropyPool: AccountEntropyPool
     get() {
@@ -242,6 +261,33 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
     putString(KEY_E164, e164)
   }
 
+  /**
+   * True if the local user is registered as the primary device of an account that has no phone number. Such accounts
+   * have no PNI at all, which is what distinguishes them.
+   */
+  val isPhoneNumberless: Boolean
+    get() = isRegistered && isPrimaryDevice && pni == null
+
+  /** Wipes all local knowledge of the user's E164 and PNI, including the PNI identity and pre-key metadata. */
+  fun clearE164AndPni() {
+    store
+      .beginWrite()
+      .remove(KEY_E164)
+      .remove(KEY_PNI)
+      .remove(KEY_PNI_IDENTITY_PUBLIC_KEY)
+      .remove(KEY_PNI_IDENTITY_PRIVATE_KEY)
+      .remove(KEY_PNI_REGISTRATION_ID)
+      .remove(KEY_PNI_SIGNED_PREKEY_REGISTERED)
+      .remove(KEY_PNI_NEXT_SIGNED_PREKEY_ID)
+      .remove(KEY_PNI_ACTIVE_SIGNED_PREKEY_ID)
+      .remove(KEY_PNI_LAST_SIGNED_PREKEY_ROTATION_TIME)
+      .remove(KEY_PNI_NEXT_ONE_TIME_PREKEY_ID)
+      .remove(KEY_PNI_NEXT_KYBER_PREKEY_ID)
+      .remove(KEY_PNI_LAST_RESORT_KYBER_PREKEY_ID)
+      .remove(KEY_PNI_LAST_RESORT_KYBER_PREKEY_ROTATION_TIME)
+      .commit()
+  }
+
   /** The password for communicating with the Signal service. */
   val servicePassword: String?
     get() = getString(KEY_SERVICE_PASSWORD, null)
@@ -249,6 +295,9 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
   fun setServicePassword(servicePassword: String) {
     putString(KEY_SERVICE_PASSWORD, servicePassword)
   }
+
+  /** Salt used by the service to generate PNI auth credentials. Only present for an account registered without a phone number. */
+  var authCredentialSalt: ByteArray? by nullableBlobValue(KEY_AUTH_CREDENTIAL_SALT, null)
 
   /** A randomly-generated value that represents this registration instance. Helps the server know if you reinstalled. */
   var registrationId: Int by integerValue(KEY_REGISTRATION_ID, 0)
@@ -260,20 +309,24 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
     get() {
       require(store.containsKey(KEY_ACI_IDENTITY_PUBLIC_KEY)) { "Not yet set!" }
       return IdentityKeyPair(
-        IdentityKey(getBlob(KEY_ACI_IDENTITY_PUBLIC_KEY, null)),
-        ECPrivateKey(getBlob(KEY_ACI_IDENTITY_PRIVATE_KEY, null))
+        IdentityKey(getNonNullBlob(KEY_ACI_IDENTITY_PUBLIC_KEY)),
+        ECPrivateKey(getNonNullBlob(KEY_ACI_IDENTITY_PRIVATE_KEY))
       )
     }
 
-  /** The identity key pair for the PNI identity. */
+  /** The identity key pair for the PNI identity. Will throw if not present -- prefer [pniIdentityKeyOrNull] on paths that tolerate a phone-number-less account. */
   val pniIdentityKey: IdentityKeyPair
     get() {
       require(store.containsKey(KEY_PNI_IDENTITY_PUBLIC_KEY)) { "Not yet set!" }
       return IdentityKeyPair(
-        IdentityKey(getBlob(KEY_PNI_IDENTITY_PUBLIC_KEY, null)),
-        ECPrivateKey(getBlob(KEY_PNI_IDENTITY_PRIVATE_KEY, null))
+        IdentityKey(getNonNullBlob(KEY_PNI_IDENTITY_PUBLIC_KEY)),
+        ECPrivateKey(getNonNullBlob(KEY_PNI_IDENTITY_PRIVATE_KEY))
       )
     }
+
+  /** The identity key pair for the PNI identity, or null if the account has no PNI identity. */
+  val pniIdentityKeyOrNull: IdentityKeyPair?
+    get() = if (hasPniIdentityKey()) pniIdentityKey else null
 
   fun hasAciIdentityKey(): Boolean {
     return store.containsKey(KEY_ACI_IDENTITY_PUBLIC_KEY)
@@ -344,6 +397,19 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
         .beginWrite()
         .putBlob(KEY_PNI_IDENTITY_PUBLIC_KEY, publicKey)
         .putBlob(KEY_PNI_IDENTITY_PRIVATE_KEY, privateKey)
+        .commit()
+    }
+  }
+
+  /** Removes the PNI identity key pair. Only for accounts that have no PNI. */
+  fun clearPniIdentityKey() {
+    synchronized(this) {
+      Log.i(TAG, "Clearing the PNI identity key pair.")
+
+      store
+        .beginWrite()
+        .remove(KEY_PNI_IDENTITY_PUBLIC_KEY)
+        .remove(KEY_PNI_IDENTITY_PRIVATE_KEY)
         .commit()
     }
   }
@@ -468,6 +534,7 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
 
     if (previous && !registered) {
       clearLocalCredentials()
+      BackupRepository.haltBackupWritesForDeregistration()
     }
 
     if ((previous && !registered) || isAciChanged) {
@@ -482,6 +549,32 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
 
     RegisteredConstraint.Observer.notifyListeners()
   }
+
+  /**
+   * Whether the service has rejected our credentials on the authenticated websocket, i.e. we've been deregistered or unlinked remotely.
+   *
+   * This is distinct from [isRegistered], which tracks whether *we* believe this install completed registration. This flag is the service's verdict, and
+   * it is cleared automatically the next time we successfully authenticate. Note that setting it rotates the profile key, so it is not a free toggle.
+   */
+  var isUnauthorizedReceived: Boolean
+    get() = getBoolean(KEY_IS_UNAUTHORIZED_RECEIVED, false)
+    set(value) {
+      val previous = isUnauthorizedReceived
+
+      putBoolean(KEY_IS_UNAUTHORIZED_RECEIVED, value)
+
+      if (previous != value) {
+        Recipient.self().live().refresh()
+
+        if (value) {
+          UnregisteredNotifier.notify(AppDependencies.application)
+          rotateProfileKey()
+          BackupRepository.haltBackupWritesForDeregistration()
+        } else {
+          UnregisteredNotifier.cancel(AppDependencies.application)
+        }
+      }
+    }
 
   /**
    * Milliseconds since epoch when account was registered or a negative value if not known.
@@ -513,6 +606,9 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
 
   @get:JvmName("hasInactivePrimaryDeviceAlert")
   var hasInactivePrimaryDeviceAlert: Boolean by booleanValue(KEY_HAS_INACTIVE_PRIMARY_DEVICE_ALERT, false)
+
+  /** Whether the account had at least one two-factor method the last time anything checked with the service. Only phone-numberless accounts have them. */
+  var hasTwoFactorMethods: Boolean by booleanValue(KEY_HAS_TWO_FACTOR_METHODS, false)
 
   /** The local user's full username (nickname.discriminator), if set. */
   var username: String?
@@ -571,7 +667,14 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
 
   private fun clearLocalCredentials() {
     putString(KEY_SERVICE_PASSWORD, Util.getSecret(18))
+    rotateProfileKey()
+  }
 
+  /**
+   * Note that unlike [clearLocalCredentials] this leaves the service password alone, so we can still attempt to authenticate. Important for the
+   * [isUnauthorizedReceived] path, which needs to be able to recover on its own.
+   */
+  private fun rotateProfileKey() {
     val newProfileKey = ProfileKeyUtil.createNew()
     val self = Recipient.self()
 
@@ -584,6 +687,9 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
    */
   @get:JvmName("isMultiDevice")
   var isMultiDevice by booleanValue(KEY_HAS_LINKED_DEVICES, false)
+
+  /** Our own profile key that is still pending being written to storage service. */
+  var notSyncedRotatedSelfProfileKey: ByteArray? by nullableBlobValue(KEY_NOT_SYNCED_ROTATED_SELF_PROFILE_KEY, null)
 
   /** Server has indicated a verification code was requested for the account at this timestamp (ms since epoch) */
   private val verificationCodeRequestedAtMsValue = longValue(KEY_VERIFICATION_CODE_REQUESTED_AT, 0)
@@ -643,6 +749,13 @@ class AccountValues internal constructor(store: KeyValueStore, context: Context)
 
     val sharedPrefs = SecurePreferenceManager.getSecurePreferences(context)
     putBoolean(KEY_HAS_LINKED_DEVICES, sharedPrefs.getBoolean("pref_multi_device", false))
+  }
+
+  /** Do not alter. If you need to migrate more stuff, create a new method. */
+  private fun migrateFromSharedPrefsV4(context: Context) {
+    Log.i(TAG, "[V4] Migrating account values from shared prefs.")
+
+    putBoolean(KEY_IS_UNAUTHORIZED_RECEIVED, LegacySharedPrefs.getBoolean(context, "pref_unauthorized_received", false))
   }
 
   enum class UsernameSyncState(private val value: Long) {

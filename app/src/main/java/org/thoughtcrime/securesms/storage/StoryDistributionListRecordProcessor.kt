@@ -29,7 +29,7 @@ class StoryDistributionListRecordProcessor : DefaultStorageRecordProcessor<Signa
    * At a minimum, we require:
    *
    *  - A valid identifier
-   *  - A non-visually-empty name field OR a deleted at timestamp
+   *  - A non-visually-empty name field OR a deleted at timestamp (My Story is exempt)
    */
   override fun isInvalid(remote: SignalStoryDistributionListRecord): Boolean {
     val remoteUuid = UuidUtil.parseOrNull(remote.proto.identifier)
@@ -55,7 +55,7 @@ class StoryDistributionListRecordProcessor : DefaultStorageRecordProcessor<Signa
       }
     }
 
-    if (StringUtil.isVisuallyEmpty(remote.proto.name)) {
+    if (!isMyStory && StringUtil.isVisuallyEmpty(remote.proto.name)) {
       Log.d(TAG, "Bad distribution list name (visually empty) -- marking as invalid")
       return true
     }
@@ -84,7 +84,12 @@ class StoryDistributionListRecordProcessor : DefaultStorageRecordProcessor<Signa
         throw InvalidGroupTypeException()
       }
 
-      return StorageSyncModels.localToRemoteRecord(recordForSync).let { it.proto.storyDistributionList!!.toSignalStoryDistributionListRecord(it.id) }.asOptional()
+      val storageId = recordForSync.storageId ?: run {
+        Log.w(TAG, "Distribution list was missing a storage id, generating one. It was likely aged off locally while the remote still had it.")
+        keyGenerator.generate().also { SignalDatabase.recipients.updateStorageId(matching, it) }
+      }
+
+      return StorageSyncModels.localToRemoteRecord(recordForSync, storageId).let { it.proto.storyDistributionList!!.toSignalStoryDistributionListRecord(it.id) }.asOptional()
     } else {
       Log.d(TAG, "Could not find a matching record. Returning an empty.")
       return Optional.empty()

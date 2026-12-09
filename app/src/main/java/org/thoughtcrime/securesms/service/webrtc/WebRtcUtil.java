@@ -5,6 +5,7 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.signal.core.util.logging.Log;
 import org.signal.libsignal.protocol.InvalidKeyException;
 import org.signal.libsignal.protocol.ecc.ECPublicKey;
 import org.signal.ringrtc.CallManager;
@@ -17,18 +18,20 @@ import org.thoughtcrime.securesms.service.webrtc.state.WebRtcServiceState;
 import org.thoughtcrime.securesms.webrtc.audio.AudioManagerCompat;
 import org.thoughtcrime.securesms.webrtc.audio.SignalAudioManager;
 import org.thoughtcrime.securesms.webrtc.locks.LockManager;
-import org.webrtc.PeerConnection;
 import org.whispersystems.signalservice.api.messages.calls.HangupMessage;
 import org.whispersystems.signalservice.api.messages.calls.OfferMessage;
 import org.whispersystems.signalservice.api.messages.calls.OpaqueMessage;
 
-import java.net.InetSocketAddress;
 import java.net.Proxy;
 
 /**
  * Calling specific helpers.
  */
 public final class WebRtcUtil {
+
+  private static final String TAG = Log.tag(WebRtcUtil.class);
+
+  private static LockManager.PhoneState lastLoggedPhoneState;
 
   private WebRtcUtil() {}
 
@@ -39,11 +42,13 @@ public final class WebRtcUtil {
 
   public static @NonNull LockManager.PhoneState getInCallPhoneState(@NonNull Context context) {
     AudioManagerCompat audioManager = AppDependencies.getAndroidCallAudioManager();
-    if (audioManager.isSpeakerphoneOn() || audioManager.isBluetoothConnected() || audioManager.isWiredHeadsetOn()) {
-      return LockManager.PhoneState.IN_HANDS_FREE_CALL;
-    } else {
-      return LockManager.PhoneState.IN_CALL;
-    }
+    boolean            speakerphone = audioManager.isSpeakerphoneOn();
+    boolean            bluetooth    = audioManager.isBluetoothConnected();
+    boolean            wired        = audioManager.isWiredHeadsetOn();
+
+    LockManager.PhoneState state = speakerphone || bluetooth || wired ? LockManager.PhoneState.IN_HANDS_FREE_CALL : LockManager.PhoneState.IN_CALL;
+    logPhoneStateIfChanged(state, "speakerphone: " + speakerphone + " bluetooth: " + bluetooth + " wired: " + wired);
+    return state;
   }
 
   /**
@@ -53,9 +58,21 @@ public final class WebRtcUtil {
    */
   public static @NonNull LockManager.PhoneState getInCallPhoneState(@NonNull Context context, boolean localVideoEnabled, boolean remoteVideoEnabled) {
     if (localVideoEnabled || remoteVideoEnabled) {
+      logPhoneStateIfChanged(LockManager.PhoneState.IN_VIDEO, "localVideo: " + localVideoEnabled + " remoteVideo: " + remoteVideoEnabled);
       return LockManager.PhoneState.IN_VIDEO;
     }
     return getInCallPhoneState(context);
+  }
+
+  public static synchronized void resetLoggedPhoneState() {
+    lastLoggedPhoneState = null;
+  }
+
+  private static synchronized void logPhoneStateIfChanged(@NonNull LockManager.PhoneState state, @NonNull String inputs) {
+    if (state != lastLoggedPhoneState) {
+      lastLoggedPhoneState = state;
+      Log.i(TAG, "getInCallPhoneState(): " + state + " " + inputs);
+    }
   }
 
   public static @NonNull CallManager.CallMediaType getCallMediaTypeFromOfferType(@NonNull OfferMessage.Type offerType) {
@@ -129,17 +146,11 @@ public final class WebRtcUtil {
     return peekInfo != null && peekInfo.getMaxDevices() != null && peekInfo.getDeviceCount() >= peekInfo.getMaxDevices();
   }
 
-  public static PeerConnection.ProxyInfo getProxyInfo() {
-    Proxy proxy = Networking.getProxy();
-    if (proxy == Proxy.NO_PROXY) {
-      return null;
-    } else if (proxy.type() == Proxy.Type.SOCKS) {
-      InetSocketAddress address = (InetSocketAddress) proxy.address();
-      return PeerConnection.ProxyInfo.builder(address.getHostString(), address.getPort())
-                                     .setProxyType(PeerConnection.ProxyType.PROXY_SOCKS5)
-                                     .createProxyInfo();
-    } else {
-      throw new AssertionError("Unsupported proxy type");
-    }
+  /**
+   * RingRTC from Signal does not route call traffic through a proxy (Molly's fork patch did).
+   * Callers refuse to start calls while this is true, so a proxy user's IP is never leaked.
+   */
+  public static boolean isProxyConfigured() {
+    return Networking.getProxy() != Proxy.NO_PROXY;
   }
 }

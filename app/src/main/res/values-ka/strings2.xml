@@ -5,4 +5,6 @@
         <item quantity="one">%d მიბმული მოწყობილობა</item>
         <item quantity="other">%d მიბმული მოწყობილობა</item>
     </plurals>
+    <string name="please_wait">გთხოვთ დაელოდო…</string>
+    <string name="UsernameShareBottomSheet__copy_or_share_a_username_link">დააკოპირე ან გააზიარე მომხმარებლის სახელის ბმული</string>
 </resources>

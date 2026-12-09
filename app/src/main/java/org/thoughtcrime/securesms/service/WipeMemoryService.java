@@ -11,13 +11,12 @@ import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 
+import org.signal.core.util.ForegroundServiceUtil;
 import org.signal.core.util.PendingIntentFlags;
 import org.signal.core.util.ServiceUtil;
 import org.signal.core.util.logging.Log;
 import org.thoughtcrime.securesms.MainActivity;
 import org.thoughtcrime.securesms.R;
-import org.thoughtcrime.securesms.gcm.FcmFetchManager;
-import org.thoughtcrime.securesms.jobs.ForegroundServiceUtil;
 import org.thoughtcrime.securesms.notifications.NotificationChannels;
 import org.thoughtcrime.securesms.util.WakeLockUtil;
 
@@ -216,7 +215,7 @@ public class WipeMemoryService extends IntentService {
         .setContentText(getString(R.string.WipeMemoryService_clearing_unencrypted_data_from_ram))
         .setStyle(new NotificationCompat.BigTextStyle().bigText(getString(R.string.WipeMemoryService_clearing_unencrypted_data_from_ram)))
         .setSmallIcon(R.drawable.ic_notification)
-        .setColor(getResources().getColor(R.color.core_ultramarine))
+        .setColor(getResources().getColor(org.signal.core.ui.R.color.core_ultramarine))
         .setContentIntent(pendingIntent)
         .setShowWhen(false)
         .setProgress(0, 0, true)

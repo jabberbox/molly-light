@@ -1,0 +1,12 @@
+<!-- Plain thin X used to decline or end a call, matching the stock Light call screen. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:pathData="M10,10 L38,38 M38,10 L10,38"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="butt" />
+</vector>

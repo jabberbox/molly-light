@@ -11,8 +11,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,10 +34,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -66,6 +71,7 @@ object Rows {
     modifier: Modifier = Modifier,
     label: String? = null,
     textColor: Color = MaterialTheme.colorScheme.onSurface,
+    textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     enabled: Boolean = true,
     icon: ImageVector
   ) {
@@ -73,6 +79,8 @@ object Rows {
       modifier = modifier
         .fillMaxWidth()
         .clickable(
+          interactionSource = null,
+          indication = RowPressIndication,
           enabled = enabled,
           onClick = onClick ?: {}
         )
@@ -83,6 +91,7 @@ object Rows {
         text = text,
         label = label,
         textColor = textColor,
+        textStyle = textStyle,
         enabled = enabled,
         modifier = Modifier.padding(end = 16.dp)
       )
@@ -129,23 +138,32 @@ object Rows {
     modifier: Modifier = Modifier,
     enabled: Boolean = true
   ) {
-    Row(
-      modifier = modifier
-        .fillMaxWidth()
-        .padding(defaultPadding()),
-      verticalAlignment = CenterVertically
-    ) {
-      RadioButton(
-        enabled = enabled,
-        selected = selected,
-        onClick = null,
-        modifier = Modifier.padding(end = 24.dp)
-      )
+    val contentIndication = LocalIndication.current
 
-      content()
+    // The caller's clickable on [modifier] picks up the row indication; content keeps the outer one.
+    CompositionLocalProvider(LocalIndication provides RowPressIndication) {
+      Row(
+        modifier = modifier
+          .fillMaxWidth()
+          .padding(defaultPadding()),
+        verticalAlignment = CenterVertically
+      ) {
+        CompositionLocalProvider(LocalIndication provides contentIndication) {
+          LightRadioDot(
+            selected = selected,
+            modifier = Modifier.padding(start = 4.dp, end = 24.dp).alpha(if (enabled) 1f else DISABLED_ALPHA)
+          )
+
+          content()
+        }
+      }
     }
   }
 
+  /**
+   * @param requireConfirmation Whether the dialog's choice only takes effect once the user confirms it, rather than as
+   *                            soon as they tap it.
+   */
   @Composable
   fun RadioListRow(
     text: String,
@@ -153,8 +171,11 @@ object Rows {
     values: Array<String>,
     selectedValue: String,
     onSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    // MOLLY: trailing icon used by the UnifiedPush notification-delivery row
     trailingIcon: (@Composable RowScope.() -> Unit)? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    requireConfirmation: Boolean = false
   ) {
     RadioListRow(
       text = { selectedIndex ->
@@ -174,11 +195,17 @@ object Rows {
       values = values,
       selectedValue = selectedValue,
       onSelected = onSelected,
+      modifier = modifier,
       trailingIcon = trailingIcon,
-      enabled = enabled
+      enabled = enabled,
+      requireConfirmation = requireConfirmation
     )
   }
 
+  /**
+   * @param requireConfirmation Whether the dialog's choice only takes effect once the user confirms it, rather than as
+   *                            soon as they tap it.
+   */
   @Composable
   fun RadioListRow(
     text: @Composable RowScope.(Int) -> Unit,
@@ -187,8 +214,11 @@ object Rows {
     values: Array<String>,
     selectedValue: String,
     onSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    // MOLLY: trailing icon used by the UnifiedPush notification-delivery row
     trailingIcon: (@Composable RowScope.() -> Unit)? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    requireConfirmation: Boolean = false
   ) {
     val selectedIndex = values.indexOf(selectedValue)
     var displayDialog by remember { mutableStateOf(false) }
@@ -200,20 +230,33 @@ object Rows {
       onClick = {
         displayDialog = true
       },
-      modifier = Modifier.alpha(if (enabled) 1f else DISABLED_ALPHA)
+      modifier = modifier.alpha(if (enabled) 1f else DISABLED_ALPHA)
     )
 
     if (displayDialog) {
-      Dialogs.RadioListDialog(
-        onDismissRequest = { displayDialog = false },
-        labels = labels,
-        values = values,
-        selectedIndex = selectedIndex,
-        title = dialogTitle,
-        onSelected = {
-          onSelected(values[it])
-        }
-      )
+      if (requireConfirmation) {
+        Dialogs.RadioListConfirmationDialog(
+          onDismissRequest = { displayDialog = false },
+          labels = labels,
+          values = values,
+          selectedIndex = selectedIndex,
+          title = dialogTitle,
+          onConfirm = {
+            onSelected(values[it])
+          }
+        )
+      } else {
+        Dialogs.RadioListDialog(
+          onDismissRequest = { displayDialog = false },
+          labels = labels,
+          values = values,
+          selectedIndex = selectedIndex,
+          title = dialogTitle,
+          onSelected = {
+            onSelected(values[it])
+          }
+        )
+      }
     }
   }
 
@@ -224,11 +267,13 @@ object Rows {
     values: Array<String>,
     selection: Array<String>,
     noSelectionLabel: String,
+    modifier: Modifier = Modifier,
     onSelectionChanged: (Array<String>) -> Unit
   ) {
     var displayDialog by remember { mutableStateOf(false) }
 
     TextRow(
+      modifier = modifier,
       text = text,
       label = if (selection.isNotEmpty()) {
         selection.joinToString(", ") {
@@ -311,17 +356,30 @@ object Rows {
     Row(
       modifier = modifier
         .fillMaxWidth()
-        .clickable(enabled = isEnabled) { onCheckChanged(!checked) }
+        .clickable(
+          interactionSource = null,
+          indication = RowPressIndication,
+          enabled = isEnabled,
+          onClick = { onCheckChanged(!checked) }
+        )
         .padding(defaultPadding()),
       verticalAlignment = CenterVertically
     ) {
-      if (icon != null) {
-        Icon(
-          imageVector = icon,
-          contentDescription = null
-        )
+      // LIGHT-STYLE PASS: the switch comes first, as a line and a dot, and the icon is not drawn.
+      val loadingContent by rememberDelayedState(isLoading)
 
-        Spacer(modifier = Modifier.width(24.dp))
+      Box(
+        modifier = Modifier
+          .width(40.dp)
+          .padding(end = 16.dp)
+          .alpha(if (isEnabled) 1f else DISABLED_ALPHA),
+        contentAlignment = Alignment.CenterStart
+      ) {
+        if (loadingContent) {
+          CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+        } else {
+          LightSwitchGraphic(on = checked)
+        }
       }
 
       TextAndLabel(
@@ -329,47 +387,16 @@ object Rows {
         label = label,
         textColor = textColor,
         enabled = isEnabled,
-        modifier = Modifier.padding(end = 16.dp),
         inlineContent = inlineContent
       )
-
-      val loadingContent by rememberDelayedState(isLoading)
-      val toggleState = remember(checked, loadingContent, isEnabled, onCheckChanged) {
-        ToggleState(checked, loadingContent, isEnabled, onCheckChanged)
-      }
-
-      AnimatedContent(
-        toggleState,
-        label = "toggle-loading-state",
-        contentKey = { it.isLoading },
-        transitionSpec = {
-          fadeIn(animationSpec = tween(220, delayMillis = 90))
-            .togetherWith(fadeOut(animationSpec = tween(90)))
-        }
-      ) { state ->
-        if (state.isLoading) {
-          CircularProgressIndicator(
-            modifier = Modifier.minimumInteractiveComponentSize()
-          )
-        } else {
-          Switch(
-            checked = state.checked,
-            enabled = state.enabled,
-            onCheckedChange = state.onCheckChanged,
-            colors = SwitchDefaults.colors(
-              checkedTrackColor = MaterialTheme.colorScheme.primary,
-              uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-              uncheckedIconColor = MaterialTheme.colorScheme.outline,
-              uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-          )
-        }
-      }
     }
   }
 
   /**
    * Text row that positions [text] and optional [label] in a [TextAndLabel] to the side of an optional [icon].
+   *
+   * Passing [onDisabledClick] keeps the row tappable while `enabled` is false, which rows use to explain why they're
+   * unavailable rather than ignoring the tap.
    */
   @Composable
   fun TextRow(
@@ -381,6 +408,7 @@ object Rows {
     foregroundTint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    onDisabledClick: (() -> Unit)? = null,
     enabled: Boolean = true
   ) {
     TextRow(
@@ -392,6 +420,7 @@ object Rows {
       foregroundTint = foregroundTint,
       onClick = onClick,
       onLongClick = onLongClick,
+      onDisabledClick = onDisabledClick,
       enabled = enabled
     )
   }
@@ -409,6 +438,7 @@ object Rows {
     foregroundTint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    onDisabledClick: (() -> Unit)? = null,
     enabled: Boolean = true
   ) {
     TextRow(
@@ -426,7 +456,7 @@ object Rows {
             painter = icon,
             contentDescription = null,
             tint = foregroundTint,
-            modifier = iconModifier
+            modifier = iconModifier.alpha(if (enabled) 1f else DISABLED_ALPHA)
           )
         }
       } else {
@@ -435,6 +465,7 @@ object Rows {
       modifier = modifier,
       onClick = onClick,
       onLongClick = onLongClick,
+      onDisabledClick = onDisabledClick,
       enabled = enabled
     )
   }
@@ -453,6 +484,7 @@ object Rows {
     iconTint: Color = foregroundTint,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    onDisabledClick: (() -> Unit)? = null,
     enabled: Boolean = true
   ) {
     TextRow(
@@ -470,7 +502,7 @@ object Rows {
             imageVector = icon,
             contentDescription = null,
             tint = iconTint,
-            modifier = iconModifier
+            modifier = iconModifier.alpha(if (enabled) 1f else DISABLED_ALPHA)
           )
         }
       } else {
@@ -479,6 +511,7 @@ object Rows {
       modifier = modifier,
       onClick = onClick,
       onLongClick = onLongClick,
+      onDisabledClick = onDisabledClick,
       enabled = enabled
     )
   }
@@ -495,30 +528,33 @@ object Rows {
     trailingIcon: (@Composable RowScope.() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    onDisabledClick: (() -> Unit)? = null,
     enabled: Boolean = true
   ) {
     val haptics = LocalHapticFeedback.current
+    val clickAction = if (enabled) onClick else onDisabledClick
+    val longClickAction = if (enabled) onLongClick else null
+
     Row(
       modifier = modifier
         .fillMaxWidth()
         .combinedClickable(
-          enabled = enabled && (onClick != null || onLongClick != null),
-          onClick = onClick ?: {},
+          interactionSource = null,
+          indication = RowPressIndication,
+          enabled = clickAction != null || longClickAction != null,
+          onClick = clickAction ?: {},
           onLongClick = {
-            if (onLongClick != null) {
+            if (longClickAction != null) {
               haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-              onLongClick()
+              longClickAction()
             }
           }
         )
         .padding(defaultPadding()),
       verticalAlignment = CenterVertically
     ) {
+      // LIGHT-STYLE PASS: rows are plain names, so a row's icon is not drawn.
       Row(modifier = Modifier.weight(1f)) {
-        if (icon != null) {
-          icon()
-          Spacer(modifier = Modifier.width(24.dp))
-        }
         text()
       }
       // MOLLY: Trailing icon aligned to the end
@@ -532,7 +568,7 @@ object Rows {
   fun defaultPadding(): PaddingValues {
     return PaddingValues(
       horizontal = dimensionResource(id = R.dimen.gutter),
-      vertical = 16.dp
+      vertical = 14.dp
     )
   }
 
@@ -546,7 +582,7 @@ object Rows {
     label: String? = null,
     enabled: Boolean = true,
     textColor: Color = MaterialTheme.colorScheme.onSurface,
-    textStyle: TextStyle = MaterialTheme.typography.bodyLarge
+    textStyle: TextStyle = LightStyle.RowText
   ) {
     TextAndLabel(
       text = remember(text) { text?.let { AnnotatedString(it) } },
@@ -568,7 +604,7 @@ object Rows {
     label: AnnotatedString? = null,
     enabled: Boolean = true,
     textColor: Color = MaterialTheme.colorScheme.onSurface,
-    textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
+    textStyle: TextStyle = LightStyle.RowText,
     inlineContent: Map<String, InlineTextContent> = mapOf()
   ) {
     Column(
@@ -588,7 +624,7 @@ object Rows {
       if (label != null) {
         Text(
           text = label,
-          style = MaterialTheme.typography.bodyMedium,
+          style = LightStyle.RowLabel,
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
       }
@@ -659,11 +695,28 @@ private fun ToggleLoadingRowPreview() {
 @Composable
 private fun TextRowPreview() {
   Previews.Preview {
-    Rows.TextRow(
-      text = "TextRow",
-      icon = painterResource(id = android.R.drawable.ic_menu_camera),
-      onClick = {}
-    )
+    Column {
+      Rows.TextRow(
+        text = "TextRow",
+        icon = painterResource(id = android.R.drawable.ic_menu_camera),
+        onClick = {}
+      )
+
+      Rows.TextRow(
+        text = "TextRow, disabled",
+        icon = painterResource(id = android.R.drawable.ic_menu_camera),
+        enabled = false,
+        onClick = {}
+      )
+
+      // Renders as unavailable but still reports the tap, so it can explain why.
+      Rows.TextRow(
+        text = "TextRow, disabled with onDisabledClick",
+        icon = painterResource(id = android.R.drawable.ic_menu_camera),
+        enabled = false,
+        onDisabledClick = {}
+      )
+    }
   }
 }
 

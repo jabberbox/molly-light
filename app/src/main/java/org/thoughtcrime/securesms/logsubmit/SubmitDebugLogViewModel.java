@@ -12,9 +12,9 @@ import androidx.lifecycle.ViewModelProvider;
 import org.signal.core.util.Stopwatch;
 import org.signal.core.util.logging.Log;
 import org.signal.debuglogsviewer.DebugLogsViewer;
+import org.signal.remoteconfig.RemoteConfig;
 import org.thoughtcrime.securesms.database.LogDatabase;
 import org.thoughtcrime.securesms.dependencies.AppDependencies;
-import org.thoughtcrime.securesms.util.RemoteConfig;
 import org.thoughtcrime.securesms.util.SingleLiveEvent;
 
 import java.util.ArrayList;
@@ -173,10 +173,6 @@ public class SubmitDebugLogViewModel extends ViewModel {
         event.postValue(Event.FILE_SAVE_ERROR);
       }
     });
-  }
-
-  boolean onBackPressed() {
-    return false;
   }
 
   enum Mode {

@@ -95,8 +95,6 @@ object ConversationDialogs {
     dialog.show()
   }
 
-  fun displayInMemoryMessageDialog(context: Context, messageRecord: MessageRecord) = Unit
-
   fun displayMessageCouldNotBeSentDialog(context: Context, messageRecord: MessageRecord) {
     MaterialAlertDialogBuilder(context)
       .setMessage(R.string.conversation_activity__message_could_not_be_sent)

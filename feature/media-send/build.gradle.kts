@@ -25,10 +25,10 @@ dependencies {
   // Project dependencies
   implementation(project(":core:ui"))
   implementation(project(":core:util"))
-  implementation(project(":core:models"))
   implementation(project(":lib:image-editor"))
   implementation(project(":lib:glide"))
   implementation(project(":lib:video"))
+  implementation(project(":lib:remote-config"))
   implementation(project(":feature:camera"))
 
   // Compose BOM
@@ -61,11 +61,15 @@ dependencies {
 
   // Media
   implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.ui)
 
   // CameraX
   implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.compose)
 
   // Testing
+  testImplementation(testFixtures(project(":core:ui")))
+  testImplementation(testFixtures(project(":lib:remote-config")))
   testImplementation(testLibs.junit.junit)
   testImplementation(testLibs.mockk)
   testImplementation(testLibs.assertk)

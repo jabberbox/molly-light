@@ -276,7 +276,7 @@
     </style>
 
     <style name="Signal.Toolbar.Overflow" parent="Widget.AppCompat.ActionButton.Overflow">
-        <item name="srcCompat">@drawable/ic_more_vert_24</item>
+        <item name="srcCompat">@drawable/symbol_more_vertical</item>
         <item name="android:src">@null</item>
         <item name="android:tint">@color/core_white</item>
     </style>
@@ -288,8 +288,8 @@
     </style>
 
     <style name="Signal.Toolbar.Overflow.Conversation">
-        <item name="srcCompat">@drawable/ic_more_vert_conversation_24</item>
-        <item name="android:tint">@null</item>
+        <item name="srcCompat">@drawable/symbol_more_vertical</item>
+        <item name="android:tint">@color/signal_text_toolbar_subtitle</item>
     </style>
 
     <style name="Signal.Toolbar.Overflow.PaymentCard">
@@ -426,12 +426,5 @@
         <item name="android:textStyle">normal</item>
         <item name="android:textSize">24sp</item>
         <item name="android:gravity">center</item>
-    </style>
-    <style name="MediaPreviewButton">
-        <item name="android:layout_marginEnd">@dimen/media_preview_button_horizontal_margin</item>
-        <item name="android:layout_marginStart">@dimen/media_preview_button_horizontal_margin</item>
-        <item name="android:background">@drawable/circle_touch_highlight_background</item>
-        <item name="android:layout_width">@dimen/exo_media_preview_button_width</item>
-        <item name="android:layout_height">@dimen/exo_media_preview_button_width</item>
     </style>
 </resources>

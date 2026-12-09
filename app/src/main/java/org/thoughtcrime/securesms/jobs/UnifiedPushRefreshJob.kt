@@ -7,8 +7,9 @@ import im.molly.unifiedpush.model.LinkStatus
 import im.molly.unifiedpush.model.MollySocketDevice
 import im.molly.unifiedpush.model.RegistrationStatus
 import im.molly.unifiedpush.model.toRegistrationStatus
+import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import org.greenrobot.eventbus.EventBus
+import org.signal.core.util.eventbus.EventBus
 import org.signal.core.util.logging.Log
 import org.signal.network.exceptions.NonSuccessfulResponseCodeException
 import org.thoughtcrime.securesms.dependencies.AppDependencies
@@ -74,7 +75,7 @@ class UnifiedPushRefreshJob private constructor(
     try {
       validateMollySocketDevice()
 
-      val newStatus = checkRegistrationStatus()
+      val newStatus = runBlocking { checkRegistrationStatus() }
       if (currentStatus == newStatus) {
         Log.d(TAG, "Registration status unchanged.")
       } else {
@@ -103,12 +104,11 @@ class UnifiedPushRefreshJob private constructor(
       }
     } finally {
       AppDependencies.resetNetwork(restartMessageObserver = true)
-      EventBus.getDefault().post(PushServiceEvent)
+      EventBus.default.post(PushServiceEvent)
     }
   }
 
-  @Throws(IOException::class)
-  private fun checkRegistrationStatus(): RegistrationStatus {
+  private suspend fun checkRegistrationStatus(): RegistrationStatus {
     val endpoint = SignalStore.unifiedpush.endpoint
     val airGapped = SignalStore.unifiedpush.airGapped
     val mollySocketUrl = SignalStore.unifiedpush.mollySocketUrl?.toHttpUrlOrNull()
@@ -143,7 +143,7 @@ class UnifiedPushRefreshJob private constructor(
         Log.d(TAG, "Created new MollySocket device: $newDevice")
       }
     } catch (e: DeviceLimitExceededException) {
-      Log.e(TAG, "Device limit exceeded: ${e.max} total devices already.")
+      Log.e(TAG, "Device limit exceeded: max ${e.max} devices.")
       UnifiedPushNotificationBuilder(context).setNotificationDeviceLimitExceeded(e.max)
       return RegistrationStatus.PENDING
     }
@@ -220,7 +220,9 @@ class UnifiedPushRefreshJob private constructor(
 
   @Throws(IOException::class)
   private fun removeAndClearDevice(device: MollySocketDevice) {
-    MollySocketRepository.removeDevice(device)
+    if (!MollySocketRepository.removeDevice(device)) {
+      throw IOException("Failed to remove MollySocket. Will retry.")
+    }
     clearDevice()
   }
 

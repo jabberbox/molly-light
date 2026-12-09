@@ -11,6 +11,7 @@ import org.signal.libsignal.zkgroup.InvalidInputException
 import org.signal.libsignal.zkgroup.ServerPublicParams
 import org.signal.libsignal.zkgroup.VerificationFailedException
 import org.signal.libsignal.zkgroup.calllinks.CallLinkSecretParams
+import org.signal.remoteconfig.RemoteConfig
 import org.signal.ringrtc.CallException
 import org.signal.ringrtc.CallLinkRootKey
 import org.thoughtcrime.securesms.database.SignalDatabase.Companion.callLinks
@@ -20,7 +21,6 @@ import org.thoughtcrime.securesms.keyvalue.SignalStore
 import org.thoughtcrime.securesms.ringrtc.RemotePeer
 import org.thoughtcrime.securesms.service.webrtc.state.WebRtcServiceState
 import org.thoughtcrime.securesms.util.NetworkUtil
-import org.thoughtcrime.securesms.util.RemoteConfig
 import java.io.IOException
 
 /**
@@ -46,6 +46,10 @@ class CallLinkPreJoinActionProcessor(
     if (currentState.callInfoState.groupCall != null) {
       Log.w(TAG, "handlePreJoinCall(): Group call already exists, ignoring duplicate pre-join request")
       return currentState
+    }
+
+    if (WebRtcUtil.isProxyConfigured()) {
+      return groupCallFailure(currentState, "Calls are not available while a proxy is enabled.", Exception())
     }
 
     val groupCall = try {
@@ -75,7 +79,6 @@ class CallLinkPreJoinActionProcessor(
 
       webRtcInteractor.callManager.createCallLinkCall(
         SignalStore.internal.groupCallingServer,
-        WebRtcUtil.getProxyInfo(),
         serverPublicParams.endorsementPublicKey,
         callLinkAuthCredentialPresentation.serialize(),
         callLinkRootKey,
@@ -84,6 +87,7 @@ class CallLinkPreJoinActionProcessor(
         AUDIO_LEVELS_INTERVAL,
         dredDuration,
         RingRtcDynamicConfiguration.getAudioConfig(),
+        RingRtcDynamicConfiguration.getSvcConfig(),
         webRtcInteractor.groupCallObserver
       )
     } catch (e: InvalidInputException) {

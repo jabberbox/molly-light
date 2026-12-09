@@ -1,6 +1,7 @@
 package org.thoughtcrime.securesms.service.webrtc;
 
 import android.os.ResultReceiver;
+import android.telecom.DisconnectCause;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -54,6 +55,23 @@ public class ActiveCallActionProcessorDelegate extends WebRtcActionProcessor {
       resultReceiver.send(1, ActiveCallData.fromCallState(currentState).toBundle());
     }
     return currentState;
+  }
+
+  @Override
+  protected @NonNull WebRtcServiceState handleSetMuteAudio(@NonNull WebRtcServiceState currentState, boolean muted) {
+    RemotePeer activePeer  = currentState.getCallInfoState().getActivePeer();
+    boolean    usesTelecom = activePeer != null && currentState.getCallSetupState(activePeer).usesTelecom();
+
+    Log.i(tag, "handleSetMuteAudio(): muted=" + muted + " wasEnabled=" + currentState.getLocalDeviceState().isMicrophoneEnabled() + " usesTelecom=" + usesTelecom);
+
+    if (usesTelecom) {
+      webRtcInteractor.setMicrophoneMute(muted);
+    }
+
+    return currentState.builder()
+                       .changeLocalDeviceState()
+                       .isMicrophoneEnabled(!muted)
+                       .build();
   }
 
   @Override
@@ -130,7 +148,7 @@ public class ActiveCallActionProcessorDelegate extends WebRtcActionProcessor {
 
       webRtcInteractor.postStateUpdate(currentState);
 
-      return terminate(currentState, remotePeer);
+      return terminate(currentState, remotePeer, DisconnectCause.LOCAL);
     } catch (CallException e) {
       return callFailure(currentState, "hangup() failed: ", e);
     }
@@ -140,23 +158,24 @@ public class ActiveCallActionProcessorDelegate extends WebRtcActionProcessor {
   protected @NonNull WebRtcServiceState handleReceivedOfferWhileActive(@NonNull WebRtcServiceState currentState, @NonNull RemotePeer remotePeer) {
     RemotePeer activePeer         = currentState.getCallInfoState().requireActivePeer();
     boolean    isRemoteVideoOffer = currentState.getCallSetupState(activePeer).isRemoteVideoOffer();
+    boolean    usesTelecom        = currentState.getCallSetupState(activePeer).usesTelecom();
 
     Log.i(tag, "handleReceivedOfferWhileActive(): call_id: " + remotePeer.getCallId());
 
     switch (activePeer.getState()) {
       case DIALING:
       case REMOTE_RINGING:
-        webRtcInteractor.setCallInProgressNotification(TYPE_OUTGOING_RINGING, activePeer, isRemoteVideoOffer);
+        webRtcInteractor.setCallInProgressNotification(TYPE_OUTGOING_RINGING, activePeer, isRemoteVideoOffer, usesTelecom);
         break;
       case IDLE:
       case ANSWERING:
-        webRtcInteractor.setCallInProgressNotification(TYPE_INCOMING_CONNECTING, activePeer, isRemoteVideoOffer);
+        webRtcInteractor.setCallInProgressNotification(TYPE_INCOMING_CONNECTING, activePeer, isRemoteVideoOffer, usesTelecom);
         break;
       case LOCAL_RINGING:
-        webRtcInteractor.setCallInProgressNotification(TYPE_INCOMING_RINGING, activePeer, isRemoteVideoOffer);
+        webRtcInteractor.setCallInProgressNotification(TYPE_INCOMING_RINGING, activePeer, isRemoteVideoOffer, usesTelecom);
         break;
       case CONNECTED:
-        webRtcInteractor.setCallInProgressNotification(TYPE_ESTABLISHED, activePeer, isRemoteVideoOffer);
+        webRtcInteractor.setCallInProgressNotification(TYPE_ESTABLISHED, activePeer, isRemoteVideoOffer, usesTelecom);
         break;
       default:
         throw new IllegalStateException();
@@ -182,7 +201,7 @@ public class ActiveCallActionProcessorDelegate extends WebRtcActionProcessor {
     RemotePeer            activePeer           = currentState.getCallInfoState().getActivePeer();
     boolean               remotePeerIsActive   = remotePeer.callIdEquals(activePeer);
     boolean               outgoingBeforeAccept = remotePeer.getState() == CallState.DIALING || remotePeer.getState() == CallState.REMOTE_RINGING;
-    boolean               incomingBeforeAccept = remotePeer.getState() == CallState.ANSWERING || remotePeer.getState() == CallState.LOCAL_RINGING;
+    boolean               incomingBeforeAccept = isIncomingBeforeAccept(currentState, remotePeer);
 
     if (remotePeerIsActive && ENDED_REMOTE_END_REASON_TO_STATE.containsKey(callEndReason)) {
       state = Objects.requireNonNull(ENDED_REMOTE_END_REASON_TO_STATE.get(callEndReason));
@@ -235,7 +254,7 @@ public class ActiveCallActionProcessorDelegate extends WebRtcActionProcessor {
       webRtcInteractor.postStateUpdate(currentState);
     }
 
-    if (remotePeer.getState() == CallState.ANSWERING || remotePeer.getState() == CallState.LOCAL_RINGING) {
+    if (isIncomingBeforeAccept(currentState, remotePeer)) {
       webRtcInteractor.insertMissedCall(remotePeer, remotePeer.getCallStartTimestamp(), currentState.getCallSetupState(remotePeer).isRemoteVideoOffer());
     }
 
@@ -266,18 +285,28 @@ public class ActiveCallActionProcessorDelegate extends WebRtcActionProcessor {
 
       webRtcInteractor.postStateUpdate(currentState);
 
-      if (activePeer.getState() == CallState.ANSWERING || activePeer.getState() == CallState.LOCAL_RINGING) {
+      if (isIncomingBeforeAccept(currentState, activePeer)) {
         webRtcInteractor.insertMissedCall(activePeer, activePeer.getCallStartTimestamp(), currentState.getCallSetupState(activePeer).isRemoteVideoOffer());
       }
 
       return terminate(currentState, activePeer);
     } else {
       RemotePeer peerByCallId = currentState.getCallInfoState().getPeerByCallId(callId);
-      if (peerByCallId != null) {
-        webRtcInteractor.terminateCall(peerByCallId.getId());
+      if (peerByCallId != null && currentState.getCallSetupState(peerByCallId).usesTelecom()) {
+        webRtcInteractor.terminateCall(peerByCallId.getId(), peerByCallId.getCallId().longValue());
       }
     }
 
     return currentState;
+  }
+
+  /**
+   * Whether the given peer represents an incoming call that the user never picked up. The peer stays in
+   * {@link CallState#LOCAL_RINGING} from accept until the call connects, so the peer state alone cannot
+   * distinguish a missed call from one that was answered but ended before connecting.
+   */
+  private static boolean isIncomingBeforeAccept(@NonNull WebRtcServiceState currentState, @NonNull RemotePeer remotePeer) {
+    boolean isIncoming = remotePeer.getState() == CallState.ANSWERING || remotePeer.getState() == CallState.LOCAL_RINGING;
+    return isIncoming && !currentState.getCallSetupState(remotePeer).isAccepted();
   }
 }

@@ -52,6 +52,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLConnection;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 
@@ -134,7 +135,7 @@ public class MediaUtil {
       if (TextUtils.isEmpty(extension) && fileExtension != null) {
         extension = fileExtension;
       }
-      type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.toLowerCase());
+      type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.toLowerCase(Locale.ROOT));
       return getCorrectedMimeType(type, fileExtension);
     }
 
@@ -554,10 +555,13 @@ public class MediaUtil {
   }
 
   public static boolean isInstantVideoSupported(Slide slide) {
-    final Attachment attachment                        = slide.asAttachment();
-    final boolean    isIncremental                     = attachment.getIncrementalDigest() != null;
-    final boolean    hasIncrementalMacChunkSizeDefined = attachment.incrementalMacChunkSize > 0;
-    final boolean    contentTypeSupported              = isVideoType(slide.getContentType());
+    return isInstantVideoSupported(slide.asAttachment());
+  }
+
+  public static boolean isInstantVideoSupported(Attachment attachment) {
+    final boolean isIncremental                     = attachment.getIncrementalDigest() != null;
+    final boolean hasIncrementalMacChunkSizeDefined = attachment.incrementalMacChunkSize > 0;
+    final boolean contentTypeSupported              = isVideoType(attachment.contentType);
     return isIncremental && contentTypeSupported && hasIncrementalMacChunkSizeDefined;
   }
 

@@ -12,18 +12,24 @@ android {
 dependencies {
   api(project(":core:util-jvm"))
 
-  implementation(libs.androidx.sqlite)
+  implementation(platform(libs.androidx.compose.bom))
+  implementation(libs.androidx.compose.runtime.annotation)
+  implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.documentfile)
+  implementation(libs.google.jsr305)
   implementation(libs.androidx.lifecycle.process)
   implementation(libs.androidx.exifinterface)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.jackson.core)
   implementation(libs.jackson.module.kotlin)
   implementation(libs.google.libphonenumber)
-  testImplementation(libs.androidx.sqlite.framework)
+
+  // MOLLY: no real Play Services. Upstream's PlayServicesUtil compiles against the fork's stub.
+  implementation(project(":core-gms:base"))
 
   testImplementation(testLibs.junit.junit)
   testImplementation(testLibs.assertk)
+  testImplementation(testLibs.mockk)
   testImplementation(testLibs.robolectric.robolectric)
 }
 

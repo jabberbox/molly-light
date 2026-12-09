@@ -9,6 +9,7 @@ captures
 local.properties
 signing.properties
 .kotlin
+/prebuilts/*/
 /reproducible-builds/certs
 /reproducible-builds/outputs
 splash_check2.png

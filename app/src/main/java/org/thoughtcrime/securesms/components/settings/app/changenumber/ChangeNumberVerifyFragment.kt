@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.activityViewModels
 import androidx.navigation.fragment.findNavController
@@ -18,6 +19,7 @@ import org.signal.core.util.isNotNullOrBlank
 import org.signal.core.util.logging.Log
 import org.thoughtcrime.securesms.R
 import org.thoughtcrime.securesms.components.settings.app.changenumber.ChangeNumberUtil.changeNumberSuccess
+import org.thoughtcrime.securesms.components.settings.insetForSafeAreaWithKeyboard
 import org.thoughtcrime.securesms.keyvalue.SignalStore
 import org.thoughtcrime.securesms.registration.data.RegistrationRepository
 import org.thoughtcrime.securesms.registration.data.network.Challenge
@@ -35,8 +37,12 @@ class ChangeNumberVerifyFragment : LoggingFragment(R.layout.fragment_change_phon
 
   private val viewModel by activityViewModels<ChangeNumberViewModel>()
   private var dialogVisible: Boolean = false
+  private var errorDialog: AlertDialog? = null
+  private var navigatingAway: Boolean = false
 
   override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    insetForSafeAreaWithKeyboard(view)
+
     val toolbar: Toolbar = view.findViewById(R.id.toolbar)
     toolbar.setTitle(R.string.ChangeNumberVerifyFragment__change_number)
     toolbar.setNavigationOnClickListener {
@@ -52,12 +58,25 @@ class ChangeNumberVerifyFragment : LoggingFragment(R.layout.fragment_change_phon
     requestCode()
   }
 
+  override fun onDestroyView() {
+    errorDialog?.dismiss()
+    errorDialog = null
+    dialogVisible = false
+    super.onDestroyView()
+  }
+
   private fun navigateUp() {
+    if (!isAdded) {
+      Log.w(TAG, "Fragment is no longer attached, ignoring navigateUp request.")
+      return
+    }
+
     if (SignalStore.misc.isChangeNumberLocked) {
       Log.d(TAG, "Change number locked, navigateUp")
       startActivity(ChangeNumberLockActivity.createIntent(requireContext()))
     } else {
       Log.d(TAG, "navigateUp")
+      navigatingAway = true
       findNavController().navigateUp()
     }
   }
@@ -158,19 +177,24 @@ class ChangeNumberVerifyFragment : LoggingFragment(R.layout.fragment_change_phon
   }
 
   private fun showErrorDialog(@StringRes message: Int) {
+    if (navigatingAway) {
+      Log.i(TAG, "Already leaving the screen, failed to display dialog with message ${getString(message)}")
+      return
+    }
+
     if (dialogVisible) {
       Log.i(TAG, "Dialog already being shown, failed to display dialog with message ${getString(message)}")
       return
     }
 
-    MaterialAlertDialogBuilder(requireContext()).apply {
-      setMessage(message)
-      setPositiveButton(android.R.string.ok) { _, _ ->
+    errorDialog = MaterialAlertDialogBuilder(requireContext())
+      .setMessage(message)
+      .setPositiveButton(android.R.string.ok) { _, _ ->
         navigateUp()
         viewModel.resetLocalSessionState()
       }
-      show()
-      dialogVisible = true
-    }
+      .show()
+
+    dialogVisible = true
   }
 }
