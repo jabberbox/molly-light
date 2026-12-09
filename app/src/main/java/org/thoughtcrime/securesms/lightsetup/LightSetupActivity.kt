@@ -104,7 +104,8 @@ class LightSetupActivity : ComponentActivity() {
         packageName = packageName,
         onFullScreenCalls = ::askForOverlay,
         onSelect = { selected = it },
-        onContinue = { finishWith(selected) }
+        onContinue = { finishWith(selected) },
+        onBack = { finish() }
       )
       // On the first launch there is nothing behind this screen to go back to.
       BackHandler(enabled = firstRun) { }
@@ -147,7 +148,8 @@ private fun LightSetupScreen(
   packageName: String,
   onFullScreenCalls: () -> Unit,
   onSelect: (Setup) -> Unit,
-  onContinue: () -> Unit
+  onContinue: () -> Unit,
+  onBack: () -> Unit
 ) {
   Column(Modifier.fillMaxSize().background(Color.Black)) {
     Column(
@@ -237,9 +239,22 @@ private fun LightSetupScreen(
 
     Row(
       Modifier.fillMaxWidth().navigationBarsPadding().height(76.dp).padding(horizontal = 16.dp),
-      horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End,
+      horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically
     ) {
+      // From Settings only: leave without saving. On the first launch there is nothing behind this screen.
+      if (firstRun) {
+        Spacer(Modifier.size(56.dp))
+      } else {
+        Box(
+          Modifier
+            .size(56.dp)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onBack),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(painterResource(R.drawable.light_ic_back), contentDescription = "Back", tint = Color.White, modifier = Modifier.size(32.dp))
+        }
+      }
       Box(
         Modifier
           .size(56.dp)
