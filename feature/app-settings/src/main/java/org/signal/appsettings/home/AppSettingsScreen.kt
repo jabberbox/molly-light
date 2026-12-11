@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -66,6 +68,7 @@ object AppSettingsTestTags {
   const val ROW_BACKUP_WARNING = "row-backup-warning"
   const val ROW_ACCOUNT = "row-account"
   const val ROW_LINKED_DEVICES = "row-linked-devices"
+  const val MARK_NEW_LINKED_DEVICE = "mark-new-linked-device"
   const val ROW_DONATE = "row-donate"
   const val ROW_APPEARANCE = "row-appearance"
   const val ROW_CHATS = "row-chats"
@@ -172,6 +175,11 @@ fun AppSettingsScreen(
             Rows.TextRow(
               text = stringResource(R.string.AppSettingsScreen__linked_devices),
               icon = SignalIcons.Devices.painter,
+              trailingIcon = if (state.hasNewLinkedDevice) {
+                { NewLinkedDeviceMark() }
+              } else {
+                null
+              },
               onClick = { onEvent(AppSettingsEvent.LinkedDevicesClicked) },
               enabled = state.isRegisteredAndUpToDate,
               modifier = Modifier
@@ -521,6 +529,20 @@ private fun ProfileRow(
   }
 }
 
+
+@Composable
+private fun NewLinkedDeviceMark() {
+  val description = stringResource(R.string.AppSettingsScreen__new_linked_device)
+  Text(
+    text = "*",
+    // Same size as a settings row name (LightStyle.RowText).
+    style = TextStyle(fontSize = 28.sp, lineHeight = 33.sp),
+    color = MaterialTheme.colorScheme.onSurface,
+    modifier = Modifier
+      .semantics { contentDescription = description }
+      .testTag(AppSettingsTestTags.MARK_NEW_LINKED_DEVICE)
+  )
+}
 
 @Composable
 private fun AppSettingsState.Snackbar.message(): String? {

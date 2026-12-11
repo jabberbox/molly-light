@@ -174,6 +174,24 @@ class AppSettingsScreenTest {
   }
 
   @Test
+  fun `linked devices row shows an asterisk while a new device is unviewed`() {
+    setContent(createState(hasNewLinkedDevice = true))
+
+    scrollTo(AppSettingsTestTags.ROW_LINKED_DEVICES)
+
+    composeTestRule.onNodeWithTag(AppSettingsTestTags.MARK_NEW_LINKED_DEVICE, useUnmergedTree = true).assertExists()
+  }
+
+  @Test
+  fun `linked devices row has no asterisk by default`() {
+    setContent(createState())
+
+    scrollTo(AppSettingsTestTags.ROW_LINKED_DEVICES)
+
+    composeTestRule.onNodeWithTag(AppSettingsTestTags.MARK_NEW_LINKED_DEVICE, useUnmergedTree = true).assertDoesNotExist()
+  }
+
+  @Test
   fun `linked devices are hidden on a linked device`() {
     setContent(createState(isPrimaryDevice = false))
 
@@ -273,6 +291,7 @@ class AppSettingsScreenTest {
   private fun createState(
     profile: AppSettingsState.Profile = profile(),
     isPrimaryDevice: Boolean = true,
+    hasNewLinkedDevice: Boolean = false,
     userUnregistered: Boolean = false,
     showAppUpdates: Boolean = false,
     showInternalPreferences: Boolean = false,
@@ -282,6 +301,7 @@ class AppSettingsScreenTest {
     return AppSettingsState(
       profile = profile,
       isPrimaryDevice = isPrimaryDevice,
+      hasNewLinkedDevice = hasNewLinkedDevice,
       userUnregistered = userUnregistered,
       showAppUpdates = showAppUpdates,
       showInternalPreferences = showInternalPreferences,

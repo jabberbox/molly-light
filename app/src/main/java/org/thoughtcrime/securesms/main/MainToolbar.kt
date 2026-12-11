@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -171,6 +172,7 @@ data class MainToolbarState(
   val chatFilter: ConversationFilter = ConversationFilter.OFF,
   val callFilter: CallLogFilter = CallLogFilter.ALL,
   val hasUnreadPayments: Boolean = false,
+  val hasNewLinkedDevice: Boolean = false,
   val hasFailedBackups: Boolean = false,
   val isOutOfRemoteStorageSpace: Boolean = false,
   val hasEnabledNotificationProfile: Boolean = false,
@@ -431,6 +433,10 @@ private fun PrimaryToolbar(
           state = state,
           modifier = Modifier.padding(start = 20.dp, bottom = 20.dp)
         )
+
+        if (state.hasNewLinkedDevice) {
+          NewLinkedDeviceMark()
+        }
       }
     },
     title = {
@@ -547,6 +553,19 @@ private fun ProxyAction(
       )
     }
   }
+}
+
+@Composable
+private fun BoxScope.NewLinkedDeviceMark() {
+  val description = stringResource(R.string.NewLinkedDeviceNotification__you_linked_new_device)
+  Text(
+    text = "*",
+    color = MaterialTheme.colorScheme.onSurface,
+    style = MaterialTheme.typography.titleLarge,
+    modifier = Modifier
+      .align(Alignment.TopEnd)
+      .semantics { contentDescription = description }
+  )
 }
 
 @Composable
