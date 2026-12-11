@@ -22,8 +22,6 @@ import org.signal.core.ui.compose.EventDrivenViewModel
 import org.signal.core.util.logging.Log
 import org.thoughtcrime.securesms.R
 import org.thoughtcrime.securesms.database.model.InAppPaymentSubscriberRecord
-import org.thoughtcrime.securesms.lightsetup.LightSetupSettings
-import org.thoughtcrime.securesms.dependencies.AppDependencies
 
 /**
  * Drives [org.signal.appsettings.home.AppSettingsScreen]. Navigation goes straight to [parentEventEmitter].
@@ -117,11 +115,12 @@ class AppSettingsViewModel(
   private fun refresh() {
     _state.update {
       it.copy(
+        hasNewLinkedDevice = AppSettingsRepository.hasNewLinkedDevice(),
         hasExpiredGiftBadge = AppSettingsRepository.hasExpiredGiftBadge(),
         backupFailureState = AppSettingsRepository.getBackupFailureState(),
         clientDeprecated = AppSettingsRepository.isClientDeprecated(),
         userUnregistered = AppSettingsRepository.isUserUnregistered(),
-        lightSetupLabel = LightSetupSettings.current(AppDependencies.application).label
+        lightSetupLabel = AppSettingsRepository.lightSetupLabel()
       )
     }
   }

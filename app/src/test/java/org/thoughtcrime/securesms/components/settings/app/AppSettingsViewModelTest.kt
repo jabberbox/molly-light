@@ -57,6 +57,7 @@ class AppSettingsViewModelTest {
   private val navigationEvents = mutableListOf<AppSettingsNavigationEvent>()
 
   private var isPrimaryDevice = true
+  private var hasNewLinkedDevice = false
   private var userUnregistered = false
   private var backupFailureState = BackupFailureState.NONE
 
@@ -67,6 +68,8 @@ class AppSettingsViewModelTest {
 
     every { AppSettingsRepository.observeProfile() } returns profile
     every { AppSettingsRepository.isPrimaryDevice() } answers { isPrimaryDevice }
+    every { AppSettingsRepository.hasNewLinkedDevice() } answers { hasNewLinkedDevice }
+    every { AppSettingsRepository.lightSetupLabel() } returns ""
     every { AppSettingsRepository.isUserUnregistered() } answers { userUnregistered }
     every { AppSettingsRepository.isClientDeprecated() } returns false
     every { AppSettingsRepository.hasExpiredGiftBadge() } returns false
@@ -111,6 +114,20 @@ class AppSettingsViewModelTest {
     val state = createViewModel().state.value
 
     assertThat(state.allowUserToGoToDonationManagementScreen).isTrue()
+  }
+
+  @Test
+  fun `a new linked device stays marked until it is viewed`() = runTest(testDispatcher) {
+    hasNewLinkedDevice = true
+
+    val viewModel = createViewModel()
+
+    assertThat(viewModel.state.value.hasNewLinkedDevice).isTrue()
+
+    hasNewLinkedDevice = false
+    viewModel.onEvent(AppSettingsEvent.ScreenResumed)
+
+    assertThat(viewModel.state.value.hasNewLinkedDevice).isFalse()
   }
 
   @Test
