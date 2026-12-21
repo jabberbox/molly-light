@@ -78,6 +78,9 @@ class CallLogRepository(
       val latestCall = SignalDatabase.calls.getLatestCall() ?: return@execute
       SignalDatabase.calls.markAllCallEventsRead()
       AppDependencies.jobManager.add(CallLogEventSendJob.forMarkedAsRead(latestCall))
+      // LIGHT-STYLE PASS: marking missed calls read only changed the database, so their notification, and the star
+      // LightOS shows for it, stayed until swiped away. Refresh the notifications so it goes.
+      AppDependencies.messageNotifier.updateNotification(AppDependencies.application)
     }
   }
 

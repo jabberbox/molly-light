@@ -661,6 +661,10 @@ public class NotificationChannels {
 
     notificationManager.createNotificationChannels(Arrays.asList(messages, calls, failures, backups, lockedStatus, other, voiceNotes, joinEvents, background, callStatus, appAlerts, additionalMessageNotifications, newLinkedDevice, unreadReminders));
 
+    // Build 1.29 created a channel for the websocket notice that did nothing, since Android posts a foreground
+    // service's notice whatever its channel says. Remove it from phones that got that build.
+    notificationManager.deleteNotificationChannel("websocket_connection_hidden");
+
     if (BuildConfig.MANAGE_MOLLY_UPDATES) {
       NotificationChannel appUpdates = new NotificationChannel(APP_UPDATES, context.getString(R.string.NotificationChannel_app_updates), NotificationManager.IMPORTANCE_DEFAULT);
       notificationManager.createNotificationChannel(appUpdates);

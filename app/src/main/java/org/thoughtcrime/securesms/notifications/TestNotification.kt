@@ -19,9 +19,13 @@ import org.thoughtcrime.securesms.R
  * A notification that goes out on the same channel as incoming messages, so what it does on a phone, such as the sound,
  * the buzz, a banner or a lock screen entry, is what a real message does. It is for finding out whether notifications
  * work on a given phone and launcher without waiting for someone to write to you.
+ *
+ * On LightOS there is no way to dismiss another app's notification, and its asterisk stays until the notification is
+ * gone. So this one removes itself after [LIFETIME_MS], and again as soon as the app is opened.
  */
 object TestNotification {
   private const val NOTIFICATION_ID = 313402
+  private const val LIFETIME_MS = 30_000L
 
   @JvmStatic
   fun send(context: Context): Boolean {
@@ -45,10 +49,17 @@ object TestNotification {
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setAutoCancel(true)
+      .setTimeoutAfter(LIFETIME_MS)
       .setContentIntent(open)
       .build()
     NotificationManagerCompat.from(app).notify(NOTIFICATION_ID, notification)
     return true
+  }
+
+  /** Takes the test notification down if it is still showing. */
+  @JvmStatic
+  fun clear(context: Context) {
+    NotificationManagerCompat.from(context.applicationContext).cancel(NOTIFICATION_ID)
   }
 
   /** Sends the notification after [delayMs], so the phone can be locked or put away first. */

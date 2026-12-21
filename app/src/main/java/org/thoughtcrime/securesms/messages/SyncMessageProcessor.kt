@@ -1360,6 +1360,8 @@ object SyncMessageProcessor {
 
       CallLogEvent.Type.MARKED_AS_READ -> {
         SignalDatabase.calls.markAllCallEventsRead(timestamp, envelopeTimestamp)
+        // Read on another device: take down the missed-call notification here too.
+        AppDependencies.messageNotifier.updateNotification(AppDependencies.application)
       }
 
       CallLogEvent.Type.MARKED_AS_READ_IN_CONVERSATION -> {
@@ -1369,6 +1371,7 @@ object SyncMessageProcessor {
         }
 
         SignalDatabase.calls.markAllCallEventsWithPeerBeforeTimestampRead(peer, timestamp, envelopeTimestamp)
+        AppDependencies.messageNotifier.updateNotification(AppDependencies.application)
       }
 
       else -> log(envelopeTimestamp, "Synchronize call log event has an invalid type $eventType, ignoring.")
