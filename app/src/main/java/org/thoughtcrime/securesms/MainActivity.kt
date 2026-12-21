@@ -167,6 +167,7 @@ import org.thoughtcrime.securesms.megaphone.Megaphone
 import org.thoughtcrime.securesms.megaphone.MegaphoneActionController
 import org.thoughtcrime.securesms.megaphone.Megaphones
 import org.thoughtcrime.securesms.net.DeviceTransferBlockingInterceptor
+import org.thoughtcrime.securesms.notifications.TestNotification
 import org.thoughtcrime.securesms.notifications.VitalsViewModel
 import org.thoughtcrime.securesms.notifications.profiles.NotificationProfile
 import org.thoughtcrime.securesms.notifications.profiles.NotificationProfiles
@@ -735,6 +736,7 @@ class MainActivity :
 
   override fun onResume() {
     super.onResume()
+    TestNotification.clear(this)
     if (coverHold == CoverHold.AWAITING_STOP) {
       coverHold = CoverHold.NONE
     }
