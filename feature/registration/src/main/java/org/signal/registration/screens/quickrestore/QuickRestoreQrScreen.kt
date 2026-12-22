@@ -259,9 +259,11 @@ private fun QrCodePane(
         ) { qrState ->
           when (qrState) {
             is QrState.Loaded -> {
+              // LIGHT-STYLE PASS: black, not colorScheme.primary. The monochrome reskin makes primary a near-white gray
+              // (#E9E9E9), which here is drawn on a white box: about 1.2 to 1 contrast, too faint for a camera to read.
               QrCode(
                 data = qrState.qrCodeData,
-                foregroundColor = MaterialTheme.colorScheme.primary,
+                foregroundColor = Color.Black,
                 modifier = Modifier.fillMaxSize()
               )
             }
