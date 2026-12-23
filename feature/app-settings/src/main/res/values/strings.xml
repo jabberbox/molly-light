@@ -746,6 +746,8 @@
     <string name="AppSettingsScreen__internal_preferences">Internal Preferences</string>
     <!-- App settings row that opens linked devices -->
     <string name="AppSettingsScreen__linked_devices">Linked devices</string>
+    <!-- Asterisk on the Linked devices row until the new device has been viewed -->
+    <string name="AppSettingsScreen__new_linked_device">You linked a new device</string>
     <!-- App settings row that opens notification settings -->
     <string name="AppSettingsScreen__notifications">Notifications</string>
     <!-- App settings row that opens payments -->

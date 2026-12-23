@@ -405,6 +405,7 @@ object Rows {
     text: String? = null,
     label: String? = null,
     icon: Painter? = null,
+    trailingIcon: (@Composable RowScope.() -> Unit)? = null,
     foregroundTint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -415,6 +416,7 @@ object Rows {
       text = remember(text) { text?.let { AnnotatedString(text) } },
       label = remember(label) { label?.let { AnnotatedString(label) } },
       icon = icon,
+      trailingIcon = trailingIcon,
       modifier = modifier,
       iconModifier = iconModifier,
       foregroundTint = foregroundTint,
@@ -435,6 +437,7 @@ object Rows {
     text: AnnotatedString? = null,
     label: AnnotatedString? = null,
     icon: Painter? = null,
+    trailingIcon: (@Composable RowScope.() -> Unit)? = null,
     foregroundTint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -462,6 +465,7 @@ object Rows {
       } else {
         null
       },
+      trailingIcon = trailingIcon,
       modifier = modifier,
       onClick = onClick,
       onLongClick = onLongClick,

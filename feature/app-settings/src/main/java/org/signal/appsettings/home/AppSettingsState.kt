@@ -15,6 +15,8 @@ import org.signal.core.util.censor
 data class AppSettingsState(
   val profile: Profile? = null,
   val isPrimaryDevice: Boolean = true,
+  /** Shown on the chat-list avatar and the Linked devices row until that screen is opened. */
+  val hasNewLinkedDevice: Boolean = false,
   val hasExpiredGiftBadge: Boolean = false,
   val allowUserToGoToDonationManagementScreen: Boolean = false,
   val userUnregistered: Boolean = false,

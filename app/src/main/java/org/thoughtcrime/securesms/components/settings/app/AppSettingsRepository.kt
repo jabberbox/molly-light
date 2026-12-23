@@ -22,6 +22,8 @@ import org.thoughtcrime.securesms.components.settings.app.subscription.Recurring
 import org.thoughtcrime.securesms.database.model.InAppPaymentSubscriberRecord
 import org.thoughtcrime.securesms.dependencies.AppDependencies
 import org.thoughtcrime.securesms.keyvalue.SignalStore
+import org.thoughtcrime.securesms.lightsetup.LightSetupSettings
+import org.thoughtcrime.securesms.linkdevice.newLinkedDeviceMarkVisible
 import org.thoughtcrime.securesms.recipients.Recipient
 import org.thoughtcrime.securesms.util.Environment
 import org.thoughtcrime.securesms.util.SignalE164Util
@@ -47,6 +49,11 @@ object AppSettingsRepository {
   }
 
   fun isPrimaryDevice(): Boolean = SignalStore.account.isPrimaryDevice
+
+  /** True while a newly linked device has not been opened on the primary device. */
+  fun hasNewLinkedDevice(): Boolean = newLinkedDeviceMarkVisible(SignalStore.account.isPrimaryDevice, SignalStore.misc.newLinkedDeviceId)
+
+  fun lightSetupLabel(): String = LightSetupSettings.current(AppDependencies.application).label
 
   fun isUserUnregistered(): Boolean = SignalStore.account.isUnauthorizedReceived || !SignalStore.account.isRegistered
 
